@@ -1,0 +1,1502 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080d18">
+    <title>Bugünün Tüm Maçları | Maç Çek</title>
+    <style>
+        :root {
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+            color-scheme: dark;
+            color: #e8edf7;
+            background: #080d18;
+            --navy: #07152e;
+            --navy-light: #10264b;
+            --yellow: #ffd52a;
+            --muted: #94a3b8;
+            --surface: #111827;
+            --surface-raised: #172235;
+            --surface-inset: #0c1422;
+            --border: #29364a;
+            --text: #e8edf7;
+            --text-muted: #9aa8bd;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            min-width: 320px;
+            margin: 0;
+            background:
+                radial-gradient(ellipse at 50% -20%, #17243a 0, transparent 55%),
+                #080d18;
+        }
+
+        .hero {
+            padding: 38px 24px 86px;
+            color: #fff;
+            background:
+                linear-gradient(115deg, rgb(7 21 46 / 98%), rgb(13 39 77 / 94%)),
+                repeating-linear-gradient(45deg, transparent 0 34px, rgb(255 255 255 / 3%) 34px 68px);
+        }
+
+        .hero-inner,
+        main {
+            width: min(1120px, 100%);
+            margin: 0 auto;
+        }
+
+        .topline {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: #d3deef;
+            font-size: 0.75rem;
+            font-weight: 800;
+            letter-spacing: 0.16em;
+            text-transform: uppercase;
+        }
+
+        .topline-mark {
+            width: 26px;
+            height: 4px;
+            border-radius: 4px;
+            background: var(--yellow);
+        }
+
+        .topline-link {
+            margin-left: auto;
+            padding: 8px 11px;
+            border: 1px solid rgb(255 213 42 / 45%);
+            border-radius: 6px;
+            color: var(--yellow);
+            letter-spacing: 0.02em;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .topline-link:hover {
+            background: rgb(255 213 42 / 10%);
+        }
+
+        .hero-content {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 24px;
+            margin-top: 40px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: clamp(2rem, 5vw, 3.25rem);
+            font-weight: 900;
+            letter-spacing: -0.045em;
+            line-height: 1.05;
+        }
+
+        .hero-copy p {
+            margin: 10px 0 0;
+            color: #c1cde0;
+            font-size: 0.96rem;
+        }
+
+        .today {
+            flex: 0 0 auto;
+            padding: 9px 12px;
+            border: 1px solid rgb(255 255 255 / 17%);
+            border-radius: 6px;
+            background: rgb(255 255 255 / 7%);
+            color: #f4f6fb;
+            font-size: 0.8rem;
+            font-weight: 800;
+        }
+
+        main {
+            position: relative;
+            margin-top: -48px;
+            padding: 0 24px 42px;
+        }
+
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+            margin-bottom: 24px;
+        }
+
+        .summary-card {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            min-height: 86px;
+            padding: 16px 20px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+            box-shadow: 0 9px 28px rgb(0 0 0 / 20%);
+        }
+
+        .summary-icon {
+            display: grid;
+            width: 38px;
+            height: 38px;
+            flex: 0 0 38px;
+            place-items: center;
+            border-radius: 50%;
+            background: #202c40;
+            color: #c1d5f4;
+            font-size: 1.1rem;
+            font-weight: 900;
+        }
+
+        .summary-card.live .summary-icon {
+            background: #3a202a;
+            color: #ff8e99;
+        }
+
+        .summary-card.finished .summary-icon {
+            background: #18352c;
+            color: #75d6a5;
+        }
+
+        .summary-value {
+            display: block;
+            color: var(--text);
+            font-size: 1.45rem;
+            font-weight: 900;
+            line-height: 1;
+        }
+
+        .summary-label {
+            display: block;
+            margin-top: 6px;
+            color: var(--text-muted);
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .match-section {
+            overflow: hidden;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+            box-shadow: 0 16px 38px rgb(0 0 0 / 24%);
+        }
+
+        .favorites-section {
+            margin-bottom: 22px;
+        }
+
+        .matches-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            align-items: start;
+            gap: 18px;
+            margin-bottom: 22px;
+        }
+
+        .matches-grid .match-section {
+            min-width: 0;
+            width: 100%;
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 20px 24px;
+            border-bottom: 1px solid var(--border);
+            background: linear-gradient(110deg, #172338, #111a29);
+        }
+
+        .section-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0;
+            color: var(--text);
+            font-size: 1.05rem;
+            font-weight: 900;
+        }
+
+        .live-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #e44343;
+            box-shadow: 0 0 0 4px rgb(228 67 67 / 12%);
+        }
+
+        .count {
+            padding: 7px 10px;
+            border-radius: 5px;
+            background: #302a19;
+            color: #f5d774;
+            font-size: 0.72rem;
+            font-weight: 850;
+        }
+
+        .match-list {
+            display: grid;
+        }
+
+        .matches-grid .match-list {
+            gap: 12px;
+            padding: 14px;
+            background: var(--surface-inset);
+        }
+
+        .league-card {
+            overflow: hidden;
+            border: 1px solid #2c3a50;
+            border-radius: 11px;
+            background: var(--surface);
+            box-shadow: 0 8px 22px rgb(0 0 0 / 22%);
+            transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+        }
+
+        .league-card:hover {
+            transform: translateY(-1px);
+            border-color: #435773;
+            box-shadow: 0 12px 28px rgb(0 0 0 / 30%);
+        }
+
+        .league-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 15px;
+            border-bottom: 1px solid #2c3a50;
+            border-left: 4px solid #31558d;
+            background: linear-gradient(110deg, #18263b, #121c2d);
+            color: #d7e5fa;
+            font-size: 0.78rem;
+            font-weight: 900;
+            letter-spacing: 0.015em;
+        }
+
+        .live-league .league-heading {
+            border-left-color: #e44343;
+        }
+
+        .league-name {
+            display: flex;
+            min-width: 0;
+            align-items: center;
+            gap: 9px;
+        }
+
+        .league-mark {
+            display: grid;
+            width: 25px;
+            height: 25px;
+            flex: 0 0 25px;
+            place-items: center;
+            border: 1px solid #34445c;
+            border-radius: 7px;
+            background: #1d2b40;
+            color: #a9c8f7;
+            font-size: 0.67rem;
+            font-weight: 950;
+        }
+
+        .live-league .league-mark {
+            border-color: #57313b;
+            color: #ff98a2;
+        }
+
+        .league-title {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .league-match-count {
+            flex: 0 0 auto;
+            padding: 5px 8px;
+            border: 1px solid #34445c;
+            border-radius: 20px;
+            background: #1a2638;
+            color: #b7c4d7;
+            font-size: 0.62rem;
+            font-weight: 900;
+            letter-spacing: 0.04em;
+        }
+
+        .league-match-list {
+            display: grid;
+            padding: 3px 13px;
+        }
+
+        .match-card {
+            display: grid;
+            grid-template-columns: minmax(70px, 0.8fr) minmax(0, 2fr) minmax(48px, auto) auto;
+            align-items: center;
+            gap: 10px;
+            padding: 13px 2px;
+            border-bottom: 1px solid #263348;
+        }
+
+        .league-match-card:last-child {
+            border-bottom: 0;
+        }
+
+        .competition {
+            overflow: hidden;
+            color: #b2bfd2;
+            font-size: 0.72rem;
+            font-weight: 750;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .match-time {
+            margin-top: 5px;
+            color: #aab8cd;
+            font-size: 0.7rem;
+            font-weight: 850;
+        }
+
+        .teams {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: 13px;
+            color: #e4eaf5;
+            font-size: 0.78rem;
+            font-weight: 800;
+        }
+
+        .team {
+            display: flex;
+            min-width: 0;
+            align-items: center;
+            gap: 7px;
+            overflow-wrap: anywhere;
+        }
+
+        .team:last-child {
+            justify-content: flex-end;
+            text-align: right;
+        }
+
+        .team-logo {
+            width: 25px;
+            height: 25px;
+            flex: 0 0 25px;
+            object-fit: contain;
+        }
+
+        .score {
+            min-width: 54px;
+            padding: 6px 7px;
+            border-radius: 6px;
+            background: #233149;
+            color: #edf3fd;
+            font-size: 0.9rem;
+            font-weight: 950;
+            text-align: center;
+        }
+
+        .live .score {
+            background: #41242e;
+            color: #ff9aa4;
+        }
+
+        .finished .score {
+            background: #19372c;
+            color: #91e0b5;
+        }
+
+        .state {
+            justify-self: end;
+            padding: 5px 8px;
+            border: 1px solid #34445c;
+            border-radius: 20px;
+            background: #1a2638;
+            color: #b7c8e1;
+            font-size: 0.68rem;
+            font-weight: 850;
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .live .state {
+            border-color: #60313b;
+            background: #34202a;
+            color: #ff8793;
+        }
+
+        .finished .state {
+            border-color: #28523f;
+            background: #183127;
+            color: #83d8aa;
+        }
+
+        .postponed .state {
+            border-color: #63522c;
+            background: #30291c;
+            color: #f0d17b;
+        }
+
+        .favorite-toggle {
+            padding: 7px 8px;
+            border: 1px solid #34445c;
+            border-radius: 6px;
+            background: #1a2638;
+            color: #c1d6f5;
+            font: inherit;
+            font-size: 0.66rem;
+            font-weight: 850;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .iddaa-toggle {
+            grid-column: 1 / -1;
+            justify-self: start;
+            padding: 8px 11px;
+            border: 1px solid #7a662a;
+            border-radius: 6px;
+            background: #332b19;
+            color: #f5d774;
+            font: inherit;
+            font-size: 0.7rem;
+            font-weight: 850;
+            cursor: pointer;
+        }
+
+        .iddaa-toggle:hover,
+        .iddaa-toggle[aria-expanded="true"] {
+            border-color: #b89a3d;
+            background: #40361d;
+            color: #ffe797;
+        }
+
+        .iddaa-markets {
+            grid-column: 1 / -1;
+            min-width: 0;
+            padding: 12px;
+            border: 1px solid #34445c;
+            border-radius: 8px;
+            background: #0c1422;
+        }
+
+        .iddaa-market-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+            gap: 8px;
+        }
+
+        .iddaa-market {
+            min-width: 0;
+            padding: 10px;
+            border: 1px solid #29364a;
+            border-radius: 7px;
+            background: #111c2c;
+        }
+
+        .iddaa-market h3 {
+            margin: 0 0 9px;
+            color: #dce7f7;
+            font-size: 0.72rem;
+            font-weight: 850;
+        }
+
+        .iddaa-market-options {
+            display: grid;
+            gap: 5px;
+        }
+
+        .iddaa-option {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            color: #b6c4d8;
+            font-size: 0.69rem;
+        }
+
+        .iddaa-option strong {
+            color: #f5d774;
+            font-size: 0.7rem;
+            font-weight: 900;
+        }
+
+        .iddaa-empty,
+        .iddaa-error {
+            margin: 0;
+            color: #c1cde0;
+            font-size: 0.76rem;
+            line-height: 1.5;
+        }
+
+        .iddaa-error {
+            color: #ff9aa4;
+        }
+
+        .odds-error {
+            margin: 0 0 18px;
+        }
+
+        .favorite-toggle:hover,
+        .favorite-toggle[aria-pressed="true"] {
+            border-color: #b89a3d;
+            background: #342d1b;
+            color: #f8dd83;
+        }
+
+        .favorite-feedback {
+            margin: 0;
+            padding: 10px 20px;
+            color: #ff939d;
+            font-size: 0.78rem;
+        }
+
+        .message {
+            margin: 0;
+            padding: 20px 24px;
+            color: #b7c3d5;
+            font-size: 0.88rem;
+        }
+
+        .message.error {
+            margin-bottom: 20px;
+            border: 1px solid #60313b;
+            border-radius: 10px;
+            background: #2b1820;
+            color: #ff939d;
+        }
+
+        .footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 18px;
+            color: #94a3b8;
+            font-size: 0.75rem;
+        }
+
+        .footer a {
+            color: #9bc0ff;
+            font-weight: 800;
+            text-decoration: none;
+        }
+
+        .footer a:hover {
+            text-decoration: underline;
+        }
+
+        .team-picker {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 9px;
+            margin-top: 20px;
+        }
+
+        .team-picker label {
+            flex: 1 1 100%;
+            color: #d3deef;
+            font-size: 0.74rem;
+            font-weight: 800;
+        }
+
+        .team-picker input {
+            min-width: 0;
+            flex: 1 1 240px;
+            padding: 10px 12px;
+            border: 1px solid #3b4b64;
+            border-radius: 6px;
+            outline: none;
+            background: rgb(255 255 255 / 7%);
+            color: #fff;
+            font: inherit;
+        }
+
+        .team-picker input::placeholder {
+            color: #b6c4d8;
+        }
+
+        .team-picker input:focus {
+            border-color: var(--yellow);
+            box-shadow: 0 0 0 3px rgb(255 213 42 / 15%);
+        }
+
+        .team-picker button {
+            padding: 10px 14px;
+            border: 0;
+            border-radius: 6px;
+            background: var(--yellow);
+            color: var(--navy);
+            font: inherit;
+            font-size: 0.8rem;
+            font-weight: 900;
+            cursor: pointer;
+        }
+
+        .favorite-toggle:focus-visible,
+        .team-picker button:focus-visible {
+            outline: 2px solid #ffd52a;
+            outline-offset: 2px;
+        }
+
+        @media (max-width: 700px) {
+            .hero {
+                padding: 28px 18px 78px;
+            }
+
+            .hero-content {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 16px;
+                margin-top: 30px;
+            }
+
+            main {
+                padding-right: 16px;
+                padding-left: 16px;
+            }
+
+            .summary {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 8px;
+            }
+
+            .summary-card {
+                min-height: 78px;
+                gap: 9px;
+                padding: 11px 9px;
+            }
+
+            .summary-icon {
+                width: 32px;
+                height: 32px;
+                flex-basis: 32px;
+                font-size: 0.9rem;
+            }
+
+            .summary-value {
+                font-size: 1.2rem;
+            }
+
+            .summary-label {
+                font-size: 0.6rem;
+            }
+
+            .section-heading {
+                padding: 17px 15px;
+            }
+
+            .matches-grid .match-list {
+                gap: 10px;
+                padding: 10px;
+            }
+
+            .league-heading {
+                padding: 10px 11px;
+            }
+
+            .league-match-list {
+                padding: 2px 10px;
+            }
+
+            .match-card {
+                grid-template-columns: minmax(0, 1fr) auto;
+                gap: 8px;
+                padding: 12px 0;
+            }
+
+            .competition-block {
+                grid-column: 1 / -1;
+            }
+
+            .teams {
+                grid-column: 1 / -1;
+                gap: 7px;
+                font-size: 0.78rem;
+            }
+
+            .team-logo {
+                width: 21px;
+                height: 21px;
+                flex-basis: 21px;
+            }
+
+            .score {
+                min-width: 46px;
+                padding: 6px 5px;
+            }
+
+            .state {
+                grid-column: 1;
+            }
+
+            .favorite-toggle {
+                grid-column: 2;
+                padding: 7px 6px;
+                font-size: 0.62rem;
+            }
+
+            .iddaa-toggle {
+                justify-self: stretch;
+                text-align: center;
+            }
+
+            .footer {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 8px;
+            }
+        }
+
+        :root {
+            color-scheme: dark;
+            background: #0a110e;
+            --navy: #101d17;
+            --navy-light: #193126;
+            --yellow: #c5f36b;
+            --muted: #9baa9f;
+            --surface: #111b16;
+            --surface-raised: #17241d;
+            --surface-inset: #0d1511;
+            --border: #26372d;
+            --text: #edf5ef;
+            --text-muted: #9baa9f;
+        }
+
+        body {
+            background:
+                radial-gradient(ellipse at 50% -18%, rgb(39 75 54 / 42%), transparent 50%),
+                #0a110e;
+            color: var(--text);
+        }
+
+        .hero {
+            position: relative;
+            overflow: hidden;
+            padding-bottom: 88px;
+            background:
+                radial-gradient(ellipse at 82% 0%, rgb(104 153 85 / 18%), transparent 34%),
+                linear-gradient(125deg, #10271d, #0b1711 72%);
+        }
+
+        .hero::after {
+            position: absolute;
+            right: -80px;
+            bottom: -240px;
+            width: 440px;
+            height: 440px;
+            border: 1px solid rgb(197 243 107 / 12%);
+            border-radius: 50%;
+            box-shadow: 0 0 0 36px rgb(197 243 107 / 3%), 0 0 0 72px rgb(197 243 107 / 2%);
+            content: "";
+            pointer-events: none;
+        }
+
+        .hero-inner,
+        main {
+            position: relative;
+            z-index: 1;
+        }
+
+        .topline {
+            letter-spacing: 0.1em;
+        }
+
+        .topline-mark {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            box-shadow: 0 0 18px rgb(197 243 107 / 48%);
+        }
+
+        .topline-link {
+            padding: 10px 14px;
+            border-color: rgb(197 243 107 / 32%);
+            border-radius: 999px;
+            background: rgb(197 243 107 / 8%);
+            color: var(--yellow);
+            transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+        }
+
+        .topline-link:hover {
+            transform: translateY(-1px);
+            border-color: rgb(197 243 107 / 58%);
+            background: rgb(197 243 107 / 14%);
+        }
+
+        h1 {
+            letter-spacing: -0.055em;
+        }
+
+        .hero-copy p {
+            color: #b7c8bb;
+        }
+
+        .today,
+        .summary-card,
+        .match-section {
+            border-color: var(--border);
+            border-radius: 16px;
+            background: rgb(17 27 22 / 94%);
+            box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
+        }
+
+        main {
+            margin-top: -46px;
+        }
+
+        .summary-card {
+            transition: transform 160ms ease, border-color 160ms ease;
+        }
+
+        .summary-card:hover {
+            transform: translateY(-2px);
+            border-color: #3a5142;
+        }
+
+        .summary-icon {
+            border-radius: 12px;
+            background: #1b2b21;
+        }
+
+        .summary-card.live .summary-icon {
+            background: #39232a;
+        }
+
+        .summary-card.finished .summary-icon {
+            background: #173328;
+        }
+
+        .section-heading {
+            background: linear-gradient(110deg, #17251d, #111b16);
+        }
+
+        .section-title {
+            letter-spacing: -0.02em;
+        }
+
+        .count,
+        .league-match-count {
+            border: 1px solid rgb(197 243 107 / 16%);
+            border-radius: 999px;
+            background: rgb(197 243 107 / 8%);
+            color: #d3f79a;
+        }
+
+        .league-card {
+            border-color: #27382e;
+            border-radius: 14px;
+            background: #101a14;
+            box-shadow: 0 9px 26px rgb(0 0 0 / 16%);
+        }
+
+        .league-heading {
+            border-bottom-color: #26372d;
+            border-left-color: #8cbe55;
+            background: linear-gradient(105deg, #1a2a20, #131e17);
+        }
+
+        .league-mark {
+            border-color: #354a3a;
+            border-radius: 9px;
+            background: #223327;
+            color: #c5f36b;
+        }
+
+        .league-match-list {
+            padding-right: 16px;
+            padding-left: 16px;
+        }
+
+        .match-card {
+            padding-top: 15px;
+            padding-bottom: 15px;
+            border-bottom-color: #24342a;
+        }
+
+        .teams {
+            font-size: 0.82rem;
+        }
+
+        .team-logo {
+            width: 28px;
+            height: 28px;
+            flex-basis: 28px;
+            padding: 2px;
+            border-radius: 8px;
+            background: rgb(255 255 255 / 5%);
+        }
+
+        .score {
+            border: 1px solid #304335;
+            border-radius: 9px;
+            background: #1c2a20;
+        }
+
+        .live .score {
+            border-color: #60343b;
+            background: #362128;
+        }
+
+        .finished .score {
+            border-color: #28523f;
+            background: #183127;
+        }
+
+        .state {
+            border-color: #334639;
+            background: #1a281e;
+        }
+
+        .favorite-toggle,
+        .iddaa-toggle {
+            min-height: 34px;
+            border-radius: 999px;
+            transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+        }
+
+        .favorite-toggle {
+            border-color: #36493b;
+            background: #1a281e;
+            color: #c6d6c9;
+        }
+
+        .favorite-toggle:hover,
+        .favorite-toggle[aria-pressed="true"] {
+            border-color: #86ad54;
+            background: #24351f;
+            color: #d4f39e;
+        }
+
+        .iddaa-toggle {
+            border-color: rgb(197 243 107 / 30%);
+            background: rgb(197 243 107 / 9%);
+            color: #d3f79a;
+        }
+
+        .iddaa-toggle:hover,
+        .iddaa-toggle[aria-expanded="true"] {
+            border-color: rgb(197 243 107 / 58%);
+            background: rgb(197 243 107 / 16%);
+            color: #e4ffbb;
+        }
+
+        .iddaa-markets,
+        .iddaa-market {
+            border-color: #304335;
+            border-radius: 12px;
+            background: #0e1711;
+        }
+
+        .iddaa-market h3 {
+            color: #edf5ef;
+        }
+
+        .iddaa-option {
+            color: #b7c8bb;
+        }
+
+        .iddaa-option strong {
+            color: #d3f79a;
+        }
+
+        .team-picker input {
+            min-height: 44px;
+            border-color: #3a5142;
+            border-radius: 11px;
+            background: rgb(255 255 255 / 6%);
+        }
+
+        .team-picker input:focus {
+            border-color: var(--yellow);
+            box-shadow: 0 0 0 4px rgb(197 243 107 / 12%);
+        }
+
+        .team-picker button {
+            min-height: 44px;
+            padding-right: 17px;
+            padding-left: 17px;
+            border-radius: 11px;
+            background: var(--yellow);
+            color: #162114;
+            transition: transform 150ms ease, background 150ms ease;
+        }
+
+        .team-picker button:hover {
+            transform: translateY(-1px);
+            background: #d7fa9a;
+        }
+
+        .footer {
+            padding-top: 12px;
+            border-top: 1px solid #26372d;
+            color: #9baa9f;
+        }
+
+        .footer a {
+            color: #c5f36b;
+        }
+
+        button:focus-visible,
+        a:focus-visible,
+        input:focus-visible {
+            outline: 2px solid #c5f36b;
+            outline-offset: 3px;
+        }
+
+        @media (max-width: 700px) {
+            .hero {
+                padding-bottom: 78px;
+            }
+
+            .topline {
+                letter-spacing: 0.04em;
+            }
+
+            .topline-link {
+                padding: 8px 11px;
+            }
+
+            .today {
+                padding: 8px 11px;
+            }
+
+            .summary-card {
+                border-radius: 13px;
+            }
+
+            .league-match-list {
+                padding-right: 11px;
+                padding-left: 11px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                scroll-behavior: auto !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+</head>
+<body class="dark-page">
+    <header class="hero">
+        <div class="hero-inner">
+            <div class="topline"><span class="topline-mark"></span> Maç Çek · Canlı skor merkezi<a class="topline-link" href="/iddaa-bot">İddaa tahmin botu</a></div>
+            <div class="hero-content">
+                <div class="hero-copy">
+                    <h1>Bugünün tüm maçları</h1>
+                    <p>Canlı, oynanacak ve tamamlanmış karşılaşmalar; lig lig tek listede.</p>
+                </div>
+                <span class="today">{{ today }}</span>
+            </div>
+            <form class="team-picker" method="get" action="/">
+                <label for="team">Bir takımın fikstürünü ayrıca görüntüle</label>
+                <input id="team" name="team" type="text" placeholder="Örn. Fenerbahçe, Galatasaray" maxlength="80" required>
+                <button type="submit">Fikstürü getir</button>
+            </form>
+        </div>
+    </header>
+
+    <main data-odds-error="{{ odds_error or '' }}">
+        {% if error %}
+            <p class="message error" role="alert">{{ error }}</p>
+        {% else %}
+            {% if odds_error %}
+                <p class="message error odds-error" role="alert">{{ odds_error }}</p>
+            {% endif %}
+            <section class="summary" aria-label="Maç özeti">
+                <div class="summary-card live">
+                    <span class="summary-icon" aria-hidden="true">●</span>
+                    <span><strong class="summary-value" id="live-count">{{ live_matches|length }}</strong><span class="summary-label">Canlı maç</span></span>
+                </div>
+                <div class="summary-card">
+                    <span class="summary-icon" aria-hidden="true">◷</span>
+                    <span><strong class="summary-value" id="upcoming-count">{{ upcoming_matches|length }}</strong><span class="summary-label">Oynanacak maç</span></span>
+                </div>
+                <div class="summary-card finished">
+                    <span class="summary-icon" aria-hidden="true">✓</span>
+                    <span><strong class="summary-value" id="finished-count">{{ finished_matches|length }}</strong><span class="summary-label">Oynanmış maç</span></span>
+                </div>
+            </section>
+
+            <section class="match-section favorites-section" aria-labelledby="favorites-title">
+                <div class="section-heading">
+                    <h2 class="section-title" id="favorites-title">★ Favoriler</h2>
+                    <span class="count" id="favorite-count">0 MAÇ</span>
+                </div>
+                <div class="match-list" id="favorite-list" aria-live="polite">
+                    <p class="message" id="favorite-empty">Maç kartlarındaki “Favorilere ekle” düğmesiyle istediğin kadar maç ekleyebilirsin.</p>
+                </div>
+                <p class="favorite-feedback" id="favorite-feedback" role="status" hidden></p>
+            </section>
+
+            <div class="matches-grid">
+                <section class="match-section" aria-labelledby="matches-title">
+                    <div class="section-heading">
+                        <h2 class="section-title" id="matches-title">Bugünün tüm maçları</h2>
+                        <span class="count">{{ matches|length }} MAÇ</span>
+                    </div>
+                    <div class="match-list">
+                        {% for league, league_matches in matches|groupby('league_label') %}
+                            <section class="league-card {{ 'live-league' if league_matches|selectattr('is_live')|list else '' }}" aria-label="{{ league }}">
+                                <div class="league-heading">
+                                    <span class="league-name"><span class="league-mark" aria-hidden="true">L</span><span class="league-title">{{ league }}</span></span>
+                                    <span class="league-match-count">{{ league_matches|length }} MAÇ</span>
+                                </div>
+                                <div class="league-match-list">
+                                    {% for match in league_matches %}
+                                        <article class="match-card league-match-card {{ match.match_status }}" data-match-card data-match-id="{{ match.match_id }}" data-iddaa-event-id="{{ match.iddaa_event_id }}" data-home="{{ match.home }}" data-away="{{ match.away }}" data-home-logo="{{ match.home_logo }}" data-away-logo="{{ match.away_logo }}" data-country="{{ match.country }}" data-league="{{ match.league }}" data-league-label="{{ match.league_label }}" data-date="{{ match.date }}" data-time="{{ match.time }}" data-score="{{ match.score }}" data-is-live="{{ match.is_live|lower }}" data-is-finished="{{ match.is_finished|lower }}" data-match-status="{{ match.match_status }}" data-status-label="{{ match.status_label }}">
+                                            <div class="competition-block">
+                                                <div class="match-time">{{ match.date }} · {{ match.time }}</div>
+                                            </div>
+                                            <div class="teams">
+                                                <span class="team">
+                                                    {% if match.home_logo %}<img class="team-logo" src="{{ match.home_logo }}" alt="" loading="lazy">{% endif %}
+                                                    {{ match.home }}
+                                                </span>
+                                                <span class="score">{{ match.score if match.is_live or match.is_finished else (match.time or '—') }}</span>
+                                                <span class="team">
+                                                    {% if match.away_logo %}<img class="team-logo" src="{{ match.away_logo }}" alt="" loading="lazy">{% endif %}
+                                                    {{ match.away }}
+                                                </span>
+                                            </div>
+                                            <span class="state">{{ match.status_label }}</span>
+                                            <button class="favorite-toggle" type="button" data-favorite-toggle aria-pressed="false">☆ Favorilere ekle</button>
+                                            {% if match.has_iddaa_odds %}
+                                                <button class="iddaa-toggle" type="button" data-iddaa-toggle aria-expanded="false">İddaa seçenekleri</button>
+                                                <div class="iddaa-markets" data-iddaa-markets hidden></div>
+                                            {% endif %}
+                                        </article>
+                                    {% endfor %}
+                                </div>
+                            </section>
+                        {% else %}
+                            <p class="message">Bugün için maç bulunmuyor.</p>
+                        {% endfor %}
+                    </div>
+                </section>
+            </div>
+        {% endif %}
+
+        <footer class="footer">
+            <span>Skorlar ve dakika Mackolik’ten 10 saniyede bir yenilenir. Oranlar iddaa.com’dan alınır ve değişebilir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></span>
+            <a href="https://www.iddaa.com/program/futbol" target="_blank" rel="noopener noreferrer">iddaa.com futbol bülteni ↗</a>
+        </footer>
+    </main>
+    <script type="application/json" id="iddaa-markets-data">{{ iddaa_markets|tojson }}</script>
+    <script>
+        (() => {
+            const storageKey = "maccek-favorite-matches";
+            const iddaaMarkets = JSON.parse(document.getElementById("iddaa-markets-data").textContent);
+            const oddsError = document.querySelector("main").dataset.oddsError;
+            const favoriteList = document.getElementById("favorite-list");
+            const favoriteCount = document.getElementById("favorite-count");
+            const favoriteFeedback = document.getElementById("favorite-feedback");
+            const favoriteEmpty = document.getElementById("favorite-empty");
+            const liveUpdateStatus = document.getElementById("live-update-status");
+            let favorites = [];
+
+            try {
+                const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+                if (Array.isArray(saved)) {
+                    favorites = saved.filter((match) =>
+                        match &&
+                        typeof match.match_id === "string" &&
+                        typeof match.home === "string" &&
+                        typeof match.away === "string"
+                    );
+                }
+            } catch {
+                favoriteFeedback.hidden = false;
+                favoriteFeedback.textContent = "Kayıtlı favoriler okunamadı. Yeni favoriler bu oturumda kullanılabilir.";
+            }
+
+            function matchData(card) {
+                return {
+                    match_id: card.dataset.matchId,
+                    iddaa_event_id: card.dataset.iddaaEventId,
+                    home: card.dataset.home,
+                    away: card.dataset.away,
+                    home_logo: card.dataset.homeLogo,
+                    away_logo: card.dataset.awayLogo,
+                    markets: iddaaMarkets[card.dataset.iddaaEventId] || [],
+                    country: card.dataset.country,
+                    league: card.dataset.league,
+                    league_label: card.dataset.leagueLabel,
+                    date: card.dataset.date,
+                    time: card.dataset.time,
+                    score: card.dataset.score,
+                    is_live: card.dataset.isLive === "true",
+                    is_finished: card.dataset.isFinished === "true",
+                    match_status: card.dataset.matchStatus,
+                    status_label: card.dataset.statusLabel,
+                };
+            }
+
+            function makeFavoriteCard(match) {
+                const currentCard = [...document.querySelectorAll("[data-match-card]")]
+                    .find((card) => card.dataset.matchId === match.match_id);
+                if (currentCard) {
+                    return currentCard.cloneNode(true);
+                }
+
+                const card = document.createElement("article");
+                card.className = `match-card${match.match_status || (match.is_live ? "live" : (match.is_finished ? "finished" : "upcoming"))}`;
+                card.dataset.matchCard = "";
+                card.dataset.matchId = match.match_id;
+                card.dataset.iddaaEventId = match.iddaa_event_id || "";
+                card.dataset.home = match.home;
+                card.dataset.away = match.away;
+                card.dataset.homeLogo = match.home_logo || "";
+                card.dataset.awayLogo = match.away_logo || "";
+                card.dataset.country = match.country || "";
+                card.dataset.league = match.league;
+                card.dataset.leagueLabel = match.league_label || [match.country, match.league].filter(Boolean).join(" · ");
+                card.dataset.date = match.date;
+                card.dataset.time = match.time;
+                card.dataset.score = match.score;
+                card.dataset.isLive = String(match.is_live);
+                card.dataset.isFinished = String(match.is_finished);
+                card.dataset.matchStatus = match.match_status || (match.is_live ? "live" : (match.is_finished ? "finished" : "upcoming"));
+                card.dataset.statusLabel = match.status_label;
+
+                const competition = document.createElement("div");
+                competition.className = "competition-block";
+                const dateTime = document.createElement("div");
+                dateTime.className = "match-time";
+                dateTime.textContent = [match.date, match.time].filter(Boolean).join(" · ");
+                competition.append(dateTime);
+
+                const teams = document.createElement("div");
+                teams.className = "teams";
+                const makeTeam = (name, logoUrl) => {
+                    const team = document.createElement("span");
+                    team.className = "team";
+                    if (logoUrl) {
+                        const logo = document.createElement("img");
+                        logo.className = "team-logo";
+                        logo.src = logoUrl;
+                        logo.alt = "";
+                        logo.loading = "lazy";
+                        team.append(logo);
+                    }
+                    team.append(document.createTextNode(name));
+                    return team;
+                };
+                const home = makeTeam(match.home, match.home_logo);
+                const score = document.createElement("span");
+                score.className = "score";
+                score.textContent = match.is_live || match.is_finished ? match.score || "—" : match.time || "—";
+                const away = makeTeam(match.away, match.away_logo);
+                teams.append(home, score, away);
+
+                const state = document.createElement("span");
+                state.className = "state";
+                state.textContent = match.status_label || (match.is_live ? "Canlı" : (match.is_finished ? "Oynandı" : "Oynanacak"));
+                const button = document.createElement("button");
+                button.className = "favorite-toggle";
+                button.type = "button";
+                button.dataset.favoriteToggle = "";
+                card.append(competition, teams, state, button);
+                const hasOpenMarket = match.markets?.some((market) =>
+                    market.options?.some((option) => option.odd !== "Kapalı" && option.odd !== "—")
+                );
+                if (hasOpenMarket) {
+                    const iddaaButton = document.createElement("button");
+                    iddaaButton.className = "iddaa-toggle";
+                    iddaaButton.type = "button";
+                    iddaaButton.dataset.iddaaToggle = "";
+                    iddaaButton.setAttribute("aria-expanded", "false");
+                    iddaaButton.textContent = "İddaa seçenekleri";
+                    const iddaaPanel = document.createElement("div");
+                    iddaaPanel.className = "iddaa-markets";
+                    iddaaPanel.dataset.iddaaMarkets = "";
+                    iddaaPanel.hidden = true;
+                    card.append(iddaaButton, iddaaPanel);
+                }
+                return card;
+            }
+
+            function renderIddaaMarkets(panel, markets) {
+                panel.replaceChildren();
+                if (oddsError) {
+                    const message = document.createElement("p");
+                    message.className = "iddaa-error";
+                    message.textContent = oddsError;
+                    panel.append(message);
+                    return;
+                }
+
+                if (!Array.isArray(markets) || markets.length === 0) {
+                    const message = document.createElement("p");
+                    message.className = "iddaa-empty";
+                    message.textContent = "iddaa.com’da bu maç için şu anda oran seçeneği bulunmuyor.";
+                    panel.append(message);
+                    return;
+                }
+
+                const marketList = document.createElement("div");
+                marketList.className = "iddaa-market-list";
+                markets.forEach((market) => {
+                    const marketCard = document.createElement("section");
+                    marketCard.className = "iddaa-market";
+                    const heading = document.createElement("h3");
+                    heading.textContent = market.name;
+                    marketCard.append(heading);
+
+                    const options = document.createElement("div");
+                    options.className = "iddaa-market-options";
+                    market.options.forEach((option) => {
+                        const row = document.createElement("div");
+                        row.className = "iddaa-option";
+                        const name = document.createElement("span");
+                        name.textContent = option.name;
+                        const odd = document.createElement("strong");
+                        odd.textContent = option.odd;
+                        row.append(name, odd);
+                        options.append(row);
+                    });
+                    marketCard.append(options);
+                    marketList.append(marketCard);
+                });
+                panel.append(marketList);
+            }
+
+            function renderFavorites() {
+                favoriteList.replaceChildren();
+                favoriteEmpty.hidden = favorites.length > 0;
+                favoriteCount.textContent = `${favorites.length} MAÇ`;
+                favorites.forEach((match) => favoriteList.append(makeFavoriteCard(match)));
+
+                document.querySelectorAll("[data-favorite-toggle]").forEach((button) => {
+                    const card = button.closest("[data-match-card]");
+                    const isFavorite = favorites.some((match) => match.match_id === card.dataset.matchId);
+                    button.setAttribute("aria-pressed", String(isFavorite));
+                    button.textContent = isFavorite ? "★ Favorilerden çıkar" : "☆ Favorilere ekle";
+                });
+            }
+
+            function saveFavorites() {
+                try {
+                    localStorage.setItem(storageKey, JSON.stringify(favorites));
+                    favoriteFeedback.hidden = true;
+                } catch {
+                    favoriteFeedback.hidden = false;
+                    favoriteFeedback.textContent = "Favoriler kaydedilemedi; uygulamanın depolama alanı kullanılamıyor.";
+                }
+            }
+
+            function applyLiveUpdates(payload) {
+                const updates = new Map(payload.matches.map((match) => [String(match.match_id), match]));
+                document.querySelectorAll("[data-match-card]").forEach((card) => {
+                    const match = updates.get(card.dataset.matchId);
+                    if (!match) {
+                        return;
+                    }
+
+                    card.dataset.score = match.score;
+                    card.dataset.isLive = String(match.is_live);
+                    card.dataset.isFinished = String(match.is_finished);
+                    card.dataset.matchStatus = match.match_status;
+                    card.dataset.statusLabel = match.status_label;
+                    card.classList.remove("live", "finished", "upcoming", "postponed");
+                    card.classList.add(match.match_status);
+
+                    const score = card.querySelector(".score");
+                    score.textContent = match.is_live || match.is_finished
+                        ? match.score || "—"
+                        : (card.dataset.time || "—");
+                    card.querySelector(".state").textContent = match.status_label;
+                });
+
+                document.getElementById("live-count").textContent =
+                    payload.matches.filter((match) => match.is_live).length;
+                document.getElementById("upcoming-count").textContent =
+                    payload.matches.filter((match) => ["upcoming", "postponed"].includes(match.match_status)).length;
+                document.getElementById("finished-count").textContent =
+                    payload.matches.filter((match) => match.is_finished).length;
+                document.querySelectorAll(".league-card").forEach((league) => {
+                    const hasLiveMatch = [...league.querySelectorAll(".league-match-card")]
+                        .some((card) => card.dataset.isLive === "true");
+                    league.classList.toggle("live-league", hasLiveMatch);
+                });
+
+                liveUpdateStatus.textContent = `Son güncelleme: ${new Date(payload.updated_at).toLocaleTimeString("tr-TR")}`;
+            }
+
+            let liveUpdateInProgress = false;
+            async function refreshLiveMatches() {
+                if (liveUpdateInProgress || document.hidden) {
+                    return;
+                }
+                liveUpdateInProgress = true;
+                try {
+                    const response = await fetch("/api/live-matches", { cache: "no-store" });
+                    if (!response.ok) {
+                        throw new Error(`Canlı veri HTTP ${response.status}`);
+                    }
+                    applyLiveUpdates(await response.json());
+                } catch {
+                    liveUpdateStatus.textContent = "Canlı veri yenilenemedi; tekrar deneniyor.";
+                } finally {
+                    liveUpdateInProgress = false;
+                }
+            }
+
+            document.addEventListener("click", (event) => {
+                const iddaaButton = event.target.closest("[data-iddaa-toggle]");
+                if (iddaaButton) {
+                    const card = iddaaButton.closest("[data-match-card]");
+                    const panel = card.querySelector("[data-iddaa-markets]");
+                    const isExpanded = iddaaButton.getAttribute("aria-expanded") === "true";
+                    if (isExpanded) {
+                        panel.hidden = true;
+                        iddaaButton.setAttribute("aria-expanded", "false");
+                    } else {
+                        const match = favorites.find((favorite) => favorite.match_id === card.dataset.matchId);
+                        const markets = match?.markets || iddaaMarkets[card.dataset.iddaaEventId] || [];
+                        renderIddaaMarkets(panel, markets);
+                        panel.hidden = false;
+                        iddaaButton.setAttribute("aria-expanded", "true");
+                    }
+                    return;
+                }
+
+                const button = event.target.closest("[data-favorite-toggle]");
+                if (!button) {
+                    return;
+                }
+
+                const card = button.closest("[data-match-card]");
+                const match = matchData(card);
+                const existingIndex = favorites.findIndex((favorite) => favorite.match_id === match.match_id);
+                if (existingIndex >= 0) {
+                    favorites.splice(existingIndex, 1);
+                } else {
+                    favorites.push(match);
+                }
+
+                saveFavorites();
+                renderFavorites();
+            });
+
+            renderFavorites();
+            refreshLiveMatches();
+            window.setInterval(refreshLiveMatches, 10000);
+        })();
+    </script>
+</body>
+</html>

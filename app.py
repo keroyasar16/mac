@@ -1,0 +1,1456 @@
+import gzip
+import re
+import sys
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+from math import exp, factorial
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urljoin, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+from flask import Flask, jsonify, render_template, request
+from werkzeug.serving import make_server
+
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"))
+
+
+@app.after_request
+def compress_html_response(response):
+    if (
+        response.status_code < 200
+        or response.status_code >= 300
+        or response.mimetype != "text/html"
+        or response.headers.get("Content-Encoding")
+        or not request.accept_encodings.quality("gzip")
+    ):
+        return response
+
+    content = response.get_data()
+    if len(content) < 4096:
+        return response
+
+    response.set_data(gzip.compress(content, compresslevel=5, mtime=0))
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(response.get_data()))
+    response.vary.add("Accept-Encoding")
+    return response
+
+
+SPORX_FIXTURE_URL = "https://www.sporx.com/{slug}-fiksturu-ve-mac-sonuclari"
+MACKOLIK_SEARCH_URL = "https://www.mackolik.com/arama"
+MACKOLIK_LIVE_SCORES_URL = "https://vd.mackolik.com/livedata"
+IDDAA_EVENTS_URL = "https://sportsbookv2.iddaa.com/sportsbook/events"
+IDDAA_MARKET_CONFIG_URL = "https://sportsbookv2.iddaa.com/sportsbook/get_market_config"
+SCORE_PATTERN = re.compile(r"^\d+\s*-\s*\d+(?:\s*\([^)]+\))?$")
+INVALID_SLUG_CHARACTERS = re.compile(r"[^a-z0-9-]")
+SCORE_GOALS_PATTERN = re.compile(r"^\s*(\d+)\s*-\s*(\d+)")
+MACKOLIK_MATCH_ID_PATTERN = re.compile(r"/mac/[^/]+/([a-z0-9]+)$")
+MACKOLIK_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+MACKOLIK_REQUEST_ATTEMPTS = 3
+TURKISH_MONTHS = {
+    "ocak": 1,
+    "subat": 2,
+    "mart": 3,
+    "nisan": 4,
+    "mayis": 5,
+    "haziran": 6,
+    "temmuz": 7,
+    "agustos": 8,
+    "eylul": 9,
+    "ekim": 10,
+    "kasim": 11,
+    "aralik": 12,
+}
+
+
+def fixture_date_key(date_text):
+    parts = date_text.lower().split()
+    if len(parts) != 3:
+        raise ValueError(f"Fikstür tarihi okunamadı: {date_text}")
+
+    day, month_name, year = parts
+    normalized_month = unicodedata.normalize("NFKD", month_name.translate(str.maketrans({"ı": "i"})))
+    normalized_month = "".join(char for char in normalized_month if not unicodedata.combining(char))
+    month = TURKISH_MONTHS.get(normalized_month)
+    if month is None:
+        raise ValueError(f"Fikstür tarihi okunamadı: {date_text}")
+
+    try:
+        return date(int(year), month, int(day))
+    except ValueError as error:
+        raise ValueError(f"Fikstür tarihi okunamadı: {date_text}") from error
+
+
+def current_season_label():
+    today = date.today()
+    season_start = today.year if today.month >= 7 else today.year - 1
+    return f"{season_start} / {season_start + 1}"
+
+
+def team_slug(team_name):
+    if len(team_name) > 80:
+        raise ValueError("Takım adı 80 karakterden kısa olmalı.")
+
+    normalized = team_name.strip().lower().translate(str.maketrans({"ı": "i"}))
+    normalized = unicodedata.normalize("NFKD", normalized)
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    slug = re.sub(r"[\s_]+", "-", normalized)
+    slug = re.sub(r"-+", "-", slug).strip("-")
+
+    if not slug or INVALID_SLUG_CHARACTERS.search(slug):
+        raise ValueError("Lütfen geçerli bir takım adı girin.")
+
+    return slug
+
+
+def same_team_name(first, second):
+    try:
+        return team_slug(first) == team_slug(second)
+    except ValueError:
+        return first.casefold() == second.casefold()
+
+
+def mackolik_headers():
+    return {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8",
+    }
+
+
+def mackolik_get(url, **kwargs):
+    for attempt in range(MACKOLIK_REQUEST_ATTEMPTS):
+        try:
+            response = requests.get(url, **kwargs)
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
+                raise
+        else:
+            if (
+                response.status_code not in MACKOLIK_RETRYABLE_STATUS_CODES
+                or attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS
+            ):
+                return response
+
+        time.sleep(0.5 * (2**attempt))
+
+    raise RuntimeError("Mackolik isteği tamamlanamadı.")
+
+
+def mackolik_team_logo(team_id):
+    if not isinstance(team_id, int) or team_id <= 0:
+        return ""
+    return f"https://file.mackolikfeeds.com/teams/{team_id}"
+
+
+def iddaa_headers():
+    return {
+        **mackolik_headers(),
+        "Accept": "application/json, text/plain, */*",
+        "Origin": "https://www.iddaa.com",
+        "Referer": "https://www.iddaa.com/program/futbol",
+    }
+
+
+@lru_cache(maxsize=1)
+def fetch_iddaa_market_config():
+    response = requests.get(
+        IDDAA_MARKET_CONFIG_URL,
+        headers=iddaa_headers(),
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("isSuccess") else None
+    market_config = data.get("m") if isinstance(data, dict) else None
+    if not isinstance(market_config, dict):
+        raise ValueError("iddaa.com bahis türleri beklenmeyen biçimde geldi.")
+    return market_config
+
+
+def fetch_iddaa_events():
+    response = requests.get(
+        IDDAA_EVENTS_URL,
+        params={"st": 1, "type": 0, "version": 0},
+        headers=iddaa_headers(),
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("isSuccess") else None
+    events = data.get("events") if isinstance(data, dict) else None
+    if not isinstance(events, list):
+        raise ValueError("iddaa.com maç ve oran verisi beklenmeyen biçimde geldi.")
+    return events
+
+
+def format_iddaa_odd(value):
+    try:
+        odd = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return "—"
+    if not odd.is_finite() or odd <= 1:
+        return "Kapalı"
+    return f"{odd:.2f}".replace(".", ",")
+
+
+def iddaa_event_matches_fixture(event, fixture):
+    if not same_team_name(event.get("hn", ""), fixture["home"]):
+        return False
+    if not same_team_name(event.get("an", ""), fixture["away"]):
+        return False
+
+    try:
+        day, month, year = map(int, fixture["date"].split("."))
+        fixture_date = date(year, month, day)
+        event_date = datetime.fromtimestamp(int(event["d"])).date()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return False
+    return event_date == fixture_date
+
+
+def has_open_iddaa_option(markets):
+    return any(
+        option.get("odd") not in ("Kapalı", "—")
+        for market in markets
+        for option in market.get("options", [])
+    )
+
+
+def normalize_iddaa_match_markets(events, event_ids, fixtures, market_config):
+    requested_ids = {str(event_id) for event_id in event_ids if event_id}
+    if not requested_ids and not fixtures:
+        return {}
+
+    events_by_id = {
+        str(event.get("i")): event
+        for event in events
+        if isinstance(event, dict) and event.get("i") is not None
+    }
+    for fixture in fixtures:
+        existing_id = str(fixture.get("iddaa_event_id") or "")
+        if existing_id in events_by_id:
+            continue
+
+        candidates = [
+            event
+            for event in events
+            if iddaa_event_matches_fixture(event, fixture)
+        ]
+        if len(candidates) == 1:
+            fixture["iddaa_event_id"] = str(candidates[0]["i"])
+            requested_ids.add(fixture["iddaa_event_id"])
+
+    if not requested_ids:
+        return {}
+
+    matches = {}
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        event_id = str(event.get("i", ""))
+        if event_id not in requested_ids:
+            continue
+
+        markets = event.get("m")
+        if not isinstance(markets, list):
+            continue
+
+        normalized_markets = []
+        for market in markets:
+            if not isinstance(market, dict):
+                continue
+
+            config = market_config.get(f"{market.get('t')}_{market.get('st')}")
+            if not isinstance(config, dict):
+                config = {}
+            name = config.get("n") or market.get("n")
+            if not name:
+                name = f"Bahis türü ({market.get('t')}/{market.get('st')})"
+
+            threshold = market.get("sov")
+            threshold_text = str(threshold) if threshold is not None else ""
+            market_name = str(name).replace("{0}", threshold_text)
+            market_name = market_name.replace("{h}", threshold_text)
+            options = market.get("o")
+            if not isinstance(options, list):
+                options = []
+
+            normalized_markets.append(
+                {
+                    "name": market_name,
+                    "options": [
+                        {
+                            "name": str(option.get("n") or "Seçenek"),
+                            "odd": format_iddaa_odd(option.get("odd")),
+                        }
+                        for option in options
+                        if isinstance(option, dict)
+                    ],
+                }
+            )
+
+        matches[event_id] = normalized_markets
+
+    return matches
+
+
+def fetch_iddaa_match_markets(event_ids, fixtures=None):
+    requested_ids = {str(event_id) for event_id in event_ids if event_id}
+    fixtures = list(fixtures or [])
+    if not requested_ids and not fixtures:
+        return {}
+
+    events = fetch_iddaa_events()
+    return normalize_iddaa_match_markets(
+        events,
+        requested_ids,
+        fixtures,
+        fetch_iddaa_market_config(),
+    )
+
+
+def fetch_daily_matches_and_markets():
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        matches_future = executor.submit(fetch_mackolik_live_and_upcoming_matches)
+        events_future = executor.submit(fetch_iddaa_events)
+        market_config_future = executor.submit(fetch_iddaa_market_config)
+
+        matches = matches_future.result()
+        try:
+            events = events_future.result()
+            market_config = market_config_future.result()
+            markets = normalize_iddaa_match_markets(
+                events,
+                (match.get("iddaa_event_id") for match in matches),
+                matches,
+                market_config,
+            )
+        except (requests.RequestException, ValueError) as error:
+            return matches, {}, error
+    return matches, markets, None
+
+
+def fetch_mackolik_live_and_upcoming_matches():
+    response = requests.get(
+        MACKOLIK_LIVE_SCORES_URL,
+        params={"date": date.today().strftime("%d/%m/%Y")},
+        headers={
+            **mackolik_headers(),
+            "Referer": "https://arsiv.mackolik.com/Canli-Sonuclar",
+        },
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    daily_matches = payload.get("m")
+    if not isinstance(daily_matches, list):
+        raise ValueError("Mackolik canlı maç verisi beklenmeyen biçimde geldi.")
+
+    matches = []
+    for item in daily_matches:
+        if not isinstance(item, list) or len(item) < 38:
+            continue
+
+        competition = item[36]
+        if not isinstance(competition, list) or len(competition) < 12:
+            continue
+        if competition[11] != 1:
+            continue
+
+        status = item[5]
+        if status not in (0, 1, 2, 3, 4, 9):
+            continue
+
+        match_time = str(item[16] or "").strip()
+        minute = str(item[6] or "").strip()
+        if status == 2 or minute.upper() == "IY":
+            status_label = "Devre Arası"
+        elif status in (1, 3):
+            status_label = f"{minute}'" if minute.isdigit() else (minute or "Canlı")
+        elif status == 4:
+            status_label = "Oynandı"
+        elif status == 9:
+            status_label = "Ertelendi"
+        else:
+            status_label = "Oynanacak"
+
+        matches.append(
+            {
+                "match_id": str(item[0]),
+                "iddaa_event_id": str(item[14] or ""),
+                "home": str(item[2]),
+                "away": str(item[4]),
+                "home_logo": mackolik_team_logo(item[1]),
+                "away_logo": mackolik_team_logo(item[3]),
+                "score": str(item[7] or "").strip(),
+                "time": match_time,
+                "date": str(item[35] or "").strip().replace("/", "."),
+                "country": str(competition[1] or "").strip(),
+                "league": str(competition[3]),
+                "league_label": " · ".join(
+                    value
+                    for value in (str(competition[1] or "").strip(), str(competition[3]).strip())
+                    if value
+                ),
+                "is_live": status in (1, 2, 3),
+                "is_finished": status == 4,
+                "match_status": (
+                    "finished"
+                    if status == 4
+                    else ("postponed" if status == 9 else ("live" if status in (1, 2, 3) else "upcoming"))
+                ),
+                "status_label": status_label,
+            }
+        )
+
+    matches.sort(key=lambda match: match["time"] or "99:99")
+    return matches
+
+
+@app.route("/api/live-matches")
+def live_matches_api():
+    try:
+        matches = fetch_mackolik_live_and_upcoming_matches()
+    except requests.RequestException as error:
+        app.logger.warning("Canlı Mackolik verisi yenilenemedi: %s", error)
+        return jsonify({"error": "Canlı maç verisi şu anda yenilenemiyor."}), 502
+    except ValueError:
+        app.logger.warning("Canlı Mackolik verisi çözümlenemedi.")
+        return jsonify({"error": "Canlı maç verisi şu anda okunamıyor."}), 502
+
+    response = jsonify(
+        {
+            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "matches": [
+                {
+                    "match_id": match["match_id"],
+                    "score": match["score"],
+                    "match_status": match["match_status"],
+                    "status_label": match["status_label"],
+                    "is_live": match["is_live"],
+                    "is_finished": match["is_finished"],
+                }
+                for match in matches
+            ],
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/healthz")
+def health_check():
+    response = jsonify({"status": "ok"})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@lru_cache(maxsize=128)
+def fetch_mackolik_team_matches(slug, requested_name):
+    search_response = mackolik_get(
+        MACKOLIK_SEARCH_URL,
+        params={"keywords": requested_name},
+        headers=mackolik_headers(),
+        timeout=20,
+    )
+    search_response.raise_for_status()
+    search_soup = BeautifulSoup(search_response.text, "html.parser")
+    team_link = None
+
+    for candidate in search_soup.select('a[href*="/r/takim/"]'):
+        name_element = candidate.select_one(".widget-search__name")
+        candidate_name = name_element.get_text(" ", strip=True) if name_element else candidate.get_text(" ", strip=True)
+        try:
+            candidate_slug = team_slug(candidate_name)
+        except ValueError:
+            continue
+        if candidate_slug == slug:
+            team_link = urljoin("https://www.mackolik.com", candidate.get("href"))
+            break
+
+    if team_link is None:
+        raise ValueError(f"Mackolik'te “{requested_name}” takımı bulunamadı.")
+
+    team_response = mackolik_get(
+        team_link,
+        headers=mackolik_headers(),
+        timeout=20,
+    )
+    team_response.raise_for_status()
+    team_soup = BeautifulSoup(team_response.text, "html.parser")
+    team_matches = {}
+
+    for match_link in team_soup.select("a.p0c-team-matches__button[href*='/mac/']"):
+        row = match_link.find_parent("td")
+        if row is None:
+            continue
+
+        day_month = match_link.select_one(".p0c-team-matches__match-date--day-month")
+        year_element = match_link.select_one(".p0c-team-matches__match-date--year")
+        if day_month is None or year_element is None:
+            continue
+
+        day, month = day_month.get_text(strip=True).split(".")
+        match_date = date(int(year_element.get_text(strip=True)), int(month), int(day))
+        match_id = MACKOLIK_MATCH_ID_PATTERN.search(match_link.get("href", ""))
+        if match_id is None:
+            continue
+
+        match_path = match_link.get("href").rsplit("/mac/", 1)[1]
+        match_slug = match_path.rsplit("/", 1)[0]
+        team_names = row.select(".p0c-team-matches__team-full-name")
+        home_name = team_names[0].get_text(" ", strip=True) if len(team_names) > 0 else ""
+        away_name = team_names[1].get_text(" ", strip=True) if len(team_names) > 1 else ""
+        home_score_element = row.select_one(".p0c-team-matches__team--home .p0c-team-matches__score")
+        away_score_element = row.select_one(".p0c-team-matches__team--away .p0c-team-matches__score")
+        home_score = home_score_element.get_text(strip=True) if home_score_element else ""
+        away_score = away_score_element.get_text(strip=True) if away_score_element else ""
+        score = f"{home_score} - {away_score}" if home_score.isdigit() and away_score.isdigit() else ""
+        team_matches.setdefault(match_date, []).append(
+            {
+                "match_id": match_id.group(1),
+                "date": match_date,
+                "url": urljoin(team_link, match_link.get("href", "")),
+                "statistics_url": (
+                    f"https://www.mackolik.com/mac/{match_slug}/istatistik/{match_id.group(1)}"
+                ),
+                "home": home_name,
+                "away": away_name,
+                "score": score,
+                "played": bool(score),
+            }
+        )
+
+    return team_matches
+
+
+@lru_cache(maxsize=512)
+def fetch_match_statistics(stats_url):
+    response = requests.get(
+        stats_url,
+        headers=mackolik_headers(),
+        timeout=(3.05, 8),
+    )
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    statistics = []
+    for table in soup.select(".Opta-Stats-Bars"):
+        rows = table.select("tr")
+        for index, row in enumerate(rows):
+            label_element = row.select_one(".Opta-Stats-Bars-Text")
+            if label_element is None or index + 1 >= len(rows):
+                continue
+
+            values = rows[index + 1].select("td.Opta-Outer")
+            if len(values) < 2:
+                continue
+
+            statistics.append(
+                {
+                    "home": values[0].get_text(" ", strip=True),
+                    "label": label_element.get_text(" ", strip=True),
+                    "away": values[-1].get_text(" ", strip=True),
+                }
+            )
+
+    return statistics
+
+
+@app.route("/api/match-statistics")
+def match_statistics_api():
+    stats_url = request.args.get("url", "")
+    parsed_url = urlparse(stats_url)
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.netloc != "www.mackolik.com"
+        or parsed_url.query
+        or parsed_url.fragment
+        or not re.fullmatch(r"/mac/[^/]+/istatistik/[a-z0-9]+", parsed_url.path)
+    ):
+        return jsonify({"error": "Geçersiz Mackolik istatistik adresi."}), 400
+
+    try:
+        statistics = fetch_match_statistics(stats_url)
+    except requests.RequestException as error:
+        app.logger.warning("Mackolik maç istatistikleri alınamadı (%s): %s", stats_url, error)
+        return jsonify({"error": "Mackolik maç istatistiklerine şu anda erişilemiyor."}), 502
+
+    response = jsonify({"statistics": statistics})
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
+
+
+def fetch_team_fixtures(slug, requested_name, include_statistics=True):
+    response = requests.get(
+        SPORX_FIXTURE_URL.format(slug=slug),
+        headers={"User-Agent": "Mozilla/5.0 (compatible; MacSonuclari/1.0)"},
+        timeout=20,
+    )
+    if response.status_code == 404:
+        raise ValueError(f"Sporx'ta “{requested_name}” takımı için fikstür bulunamadı.")
+    response.raise_for_status()
+    response.encoding = response.apparent_encoding or "windows-1254"
+    soup = BeautifulSoup(response.text, "html.parser")
+    rows = soup.select("tr.fixture-match-row")
+
+    if not rows:
+        raise ValueError(f"Sporx'ta “{requested_name}” takımı için fikstür bulunamadı.")
+
+    matches = []
+    upcoming_match = None
+    actual_team_name = requested_name
+
+    for row in rows:
+        home_element = row.select_one(".fixture-team-home .fixture-team-name")
+        away_element = row.select_one(".fixture-team-away .fixture-team-name")
+        if home_element is None or away_element is None:
+            continue
+
+        home = home_element.get_text(" ", strip=True)
+        away = away_element.get_text(" ", strip=True)
+        home_logo_element = row.select_one(".fixture-team-home .fixture-team-logo img")
+        away_logo_element = row.select_one(".fixture-team-away .fixture-team-logo img")
+        home_logo_source = (
+            (home_logo_element.get("src") or home_logo_element.get("data-src", "")) if home_logo_element else ""
+        )
+        away_logo_source = (
+            (away_logo_element.get("src") or away_logo_element.get("data-src", "")) if away_logo_element else ""
+        )
+        home_logo = urljoin(response.url, home_logo_source) if home_logo_source else ""
+        away_logo = urljoin(response.url, away_logo_source) if away_logo_source else ""
+        for candidate in (home, away):
+            try:
+                if team_slug(candidate) == slug:
+                    actual_team_name = candidate
+                    break
+            except ValueError:
+                continue
+
+        date_row = row.find_previous("tr", class_="fixture-date-row")
+        date_element = date_row.select_one(".fixture-date-heading strong") if date_row else None
+        league_element = row.select_one(".fixture-match-league")
+        time_element = row.select_one(".fixture-match-time")
+        score_element = row.select_one(".fixture-score")
+        half_time_element = row.select_one(".fixture-half-time")
+        result_element = row.select_one(".fixture-result-badge")
+        link = row.select_one("a.fixture-match")
+        score = score_element.get_text(" ", strip=True) if score_element else ""
+
+        played = bool(SCORE_PATTERN.fullmatch(score))
+        match = {
+            "date": date_element.get_text(" ", strip=True) if date_element else "",
+            "date_key": fixture_date_key(date_element.get_text(" ", strip=True)) if date_element else None,
+            "time": time_element.get_text(" ", strip=True) if time_element else "",
+            "league": league_element.get_text(" ", strip=True) if league_element else "",
+            "home": home,
+            "home_logo": home_logo,
+            "score": score if played else "-",
+            "away": away,
+            "away_logo": away_logo,
+            "half_time": half_time_element.get_text(" ", strip=True) if half_time_element else "",
+            "result": result_element.get_text(" ", strip=True) if result_element else "",
+            "url": link.get("href", "") if link else "",
+            "played": played,
+        }
+
+        matches.append(match)
+
+    matches.sort(key=lambda match: match["date_key"] or date.max)
+    upcoming_match = next((match for match in matches if not match["played"]), None)
+
+    if not matches:
+        raise ValueError(f"“{requested_name}” takımı için fikstürde maç bulunamadı.")
+
+    played_matches = [match for match in matches if match["played"]]
+    if include_statistics:
+        try:
+            mackolik_matches = fetch_mackolik_team_matches(slug, requested_name)
+            for match in played_matches:
+                match["statistics"] = []
+                match["statistics_error"] = False
+                match_date = match["date_key"]
+                candidates = mackolik_matches.get(match_date, [])
+                if not candidates:
+                    continue
+
+                candidate = next(
+                    (
+                        item
+                        for item in candidates
+                        if same_team_name(item["home"], match["home"])
+                        and same_team_name(item["away"], match["away"])
+                    ),
+                    candidates[0] if len(candidates) == 1 else None,
+                )
+                if candidate is None:
+                    continue
+
+                match["statistics_url"] = candidate["statistics_url"]
+
+        except (ValueError, requests.RequestException) as error:
+            app.logger.warning(
+                "Mackolik takım fikstürü alınamadı (%s): %s",
+                requested_name,
+                error,
+            )
+            for match in played_matches:
+                match["statistics"] = []
+                match["statistics_error"] = True
+
+    for match in matches:
+        match.pop("date_key")
+
+    stats = {
+        "wins": sum(match["played"] and match["result"] == "Galibiyet" for match in matches),
+        "draws": sum(match["played"] and match["result"] == "Berabere" for match in matches),
+        "losses": sum(match["played"] and match["result"] == "Mağlubiyet" for match in matches),
+    }
+    return actual_team_name, matches, upcoming_match, stats
+
+
+def team_goal_profile(team_name, matches):
+    goals_for = 0
+    goals_against = 0
+    games = 0
+
+    for match in matches:
+        if not match["played"]:
+            continue
+
+        score = SCORE_GOALS_PATTERN.match(match["score"])
+        if score is None:
+            continue
+
+        home_goals, away_goals = map(int, score.groups())
+        if match["home"].casefold() == team_name.casefold():
+            goals_for += home_goals
+            goals_against += away_goals
+            games += 1
+        elif match["away"].casefold() == team_name.casefold():
+            goals_for += away_goals
+            goals_against += home_goals
+            games += 1
+
+    if not games:
+        raise ValueError(f"{team_name} için tahmin oluşturacak oynanmış maç verisi bulunamadı.")
+
+    return {
+        "games": games,
+        "goals_for_per_game": goals_for / games,
+        "goals_against_per_game": goals_against / games,
+    }
+
+
+def poisson_probability(goals, expected_goals):
+    return exp(-expected_goals) * expected_goals**goals / factorial(goals)
+
+
+def predict_match(home_team, home_matches, away_team, away_matches):
+    home_profile = team_goal_profile(home_team, home_matches)
+    away_profile = team_goal_profile(away_team, away_matches)
+    expected_home_goals = (home_profile["goals_for_per_game"] + away_profile["goals_against_per_game"]) / 2
+    expected_away_goals = (away_profile["goals_for_per_game"] + home_profile["goals_against_per_game"]) / 2
+    max_goals = 15
+    home_probabilities = [poisson_probability(goals, expected_home_goals) for goals in range(max_goals + 1)]
+    away_probabilities = [poisson_probability(goals, expected_away_goals) for goals in range(max_goals + 1)]
+
+    home_win = draw = away_win = over_2_5 = 0.0
+    total_probability = sum(home_probabilities) * sum(away_probabilities)
+    most_likely_score = (0, 0)
+    most_likely_score_probability = -1.0
+    for home_goals, home_probability in enumerate(home_probabilities):
+        for away_goals, away_probability in enumerate(away_probabilities):
+            probability = home_probability * away_probability
+            if home_goals > away_goals:
+                home_win += probability
+            elif home_goals == away_goals:
+                draw += probability
+            else:
+                away_win += probability
+
+            if home_goals + away_goals > 2:
+                over_2_5 += probability
+            if probability > most_likely_score_probability:
+                most_likely_score = (home_goals, away_goals)
+                most_likely_score_probability = probability
+
+    outcome_probabilities = [home_win, draw, away_win]
+    outcome_percentages = [probability / total_probability * 100 for probability in outcome_probabilities]
+    rounded_outcomes = [int(probability) for probability in outcome_percentages]
+    remaining_percentage_points = 100 - sum(rounded_outcomes)
+    for index in sorted(
+        range(len(outcome_percentages)),
+        key=lambda item: outcome_percentages[item] - rounded_outcomes[item],
+        reverse=True,
+    )[:remaining_percentage_points]:
+        rounded_outcomes[index] += 1
+
+    winner = max(
+        (
+            (home_win, home_team),
+            (draw, "Beraberlik"),
+            (away_win, away_team),
+        ),
+        key=lambda outcome: outcome[0],
+    )[1]
+
+    return {
+        "home_team": home_team,
+        "away_team": away_team,
+        "home_expected_goals": round(expected_home_goals, 1),
+        "away_expected_goals": round(expected_away_goals, 1),
+        "predicted_score": f"{most_likely_score[0]} - {most_likely_score[1]}",
+        "predicted_score_probability": round(most_likely_score_probability / total_probability * 100),
+        "home_win_probability": rounded_outcomes[0],
+        "draw_probability": rounded_outcomes[1],
+        "away_win_probability": rounded_outcomes[2],
+        "over_2_5_probability": round(over_2_5 / total_probability * 100),
+        "under_2_5_probability": round((total_probability - over_2_5) / total_probability * 100),
+        "home_games": home_profile["games"],
+        "away_games": away_profile["games"],
+        "most_likely_outcome": winner,
+    }
+
+
+def normalized_market_text(value):
+    normalized = unicodedata.normalize(
+        "NFKD",
+        str(value).casefold().translate(str.maketrans({"ı": "i"})),
+    )
+    return "".join(character for character in normalized if not unicodedata.combining(character))
+
+
+def recent_team_results(team_name, matches_by_date, before_date, venue=None):
+    matches = [
+        match
+        for match_date, dated_matches in matches_by_date.items()
+        if match_date < before_date
+        for match in dated_matches
+        if match.get("played")
+        and (
+            same_team_name(match["home"], team_name)
+            if venue == "home"
+            else same_team_name(match["away"], team_name)
+            if venue == "away"
+            else same_team_name(match["home"], team_name) or same_team_name(match["away"], team_name)
+        )
+    ]
+    matches.sort(key=lambda match: match["date"], reverse=True)
+    return matches[:5]
+
+
+def summarize_team_form(team_name, matches):
+    results = []
+    goals_for = []
+    goals_against = []
+    for match in matches:
+        score = SCORE_GOALS_PATTERN.match(match["score"])
+        if score is None:
+            continue
+        home_goals, away_goals = map(int, score.groups())
+        is_home = same_team_name(match["home"], team_name)
+        team_goals, opponent_goals = (
+            (home_goals, away_goals) if is_home else (away_goals, home_goals)
+        )
+        goals_for.append(team_goals)
+        goals_against.append(opponent_goals)
+        results.append(
+            "G" if team_goals > opponent_goals else ("B" if team_goals == opponent_goals else "M")
+        )
+
+    count = len(results)
+    if not count:
+        return {
+            "team": team_name,
+            "count": 0,
+            "form": "Veri yok",
+            "wins": 0,
+            "draws": 0,
+            "losses": 0,
+            "goals_for": 0.0,
+            "goals_against": 0.0,
+        }
+
+    return {
+        "team": team_name,
+        "count": count,
+        "form": " · ".join(reversed(results)),
+        "wins": results.count("G"),
+        "draws": results.count("B"),
+        "losses": results.count("M"),
+        "goals_for": sum(goals_for) / count,
+        "goals_against": sum(goals_against) / count,
+    }
+
+
+def expected_goals_from_form(team_overall, team_venue, opponent_overall, opponent_venue):
+    venue_weight = 0.6 * min(team_venue["count"] / 3, 1)
+    defense_venue_weight = 0.6 * min(opponent_venue["count"] / 3, 1)
+    team_attack = (
+        team_venue["goals_for"] * venue_weight
+        + team_overall["goals_for"] * (1 - venue_weight)
+    )
+    opponent_defense = (
+        opponent_venue["goals_against"] * defense_venue_weight
+        + opponent_overall["goals_against"] * (1 - defense_venue_weight)
+    )
+    return max(0.05, (team_attack + opponent_defense) / 2)
+
+
+def build_score_probabilities(home_goals, away_goals, multiplier=1.0):
+    home_probabilities = [
+        poisson_probability(goals, home_goals * multiplier) for goals in range(13)
+    ]
+    away_probabilities = [
+        poisson_probability(goals, away_goals * multiplier) for goals in range(13)
+    ]
+    total = sum(home_probabilities) * sum(away_probabilities)
+    return {
+        (home_score, away_score): home_probability * away_probability / total
+        for home_score, home_probability in enumerate(home_probabilities)
+        for away_score, away_probability in enumerate(away_probabilities)
+    }
+
+
+def score_outcome(home_goals, away_goals):
+    return "1" if home_goals > away_goals else ("0" if home_goals == away_goals else "2")
+
+
+def market_option_probability(
+    market_name,
+    option_name,
+    full_time_scores,
+    first_half_scores,
+    second_half_scores,
+):
+    market = normalized_market_text(market_name)
+    option = normalized_market_text(option_name)
+    is_first_half = "1. yari" in market or "ilk yari" in market
+    is_second_half = "2. yari" in market or "ikinci yari" in market
+    scores = (
+        first_half_scores
+        if is_first_half
+        else second_half_scores
+        if is_second_half
+        else full_time_scores
+    )
+    if "handikap" in market or "korner" in market:
+        return None
+    threshold_match = re.search(r"(\d+(?:[.,]\d+)?)\s*$", market)
+    threshold = float(threshold_match.group(1).replace(",", ".")) if threshold_match else None
+    total_weight = 0.0
+    matched_weight = 0.0
+
+    for (home_goals, away_goals), probability in scores.items():
+        total_weight += probability
+        total_goals = home_goals + away_goals
+        outcome = score_outcome(home_goals, away_goals)
+        both_scored = home_goals > 0 and away_goals > 0
+        selected = False
+
+        if "ve karsilikli gol" in market and ("alt" in option or "ust" in option):
+            if threshold is None:
+                continue
+            totals_selected = (
+                ("alt" in option and total_goals < threshold)
+                or ("ust" in option and total_goals > threshold)
+            )
+            goals_selected = (
+                both_scored if option.endswith("var") else not both_scored if option.endswith("yok") else False
+            )
+            selected = totals_selected and goals_selected
+        elif "ve alt" in option or "ve ust" in option:
+            if threshold is None:
+                continue
+            selected = (
+                (("alt" in option) and total_goals < threshold)
+                or (("ust" in option) and total_goals > threshold)
+            )
+            result_match = re.match(r"^(1|0|2)\s+ve\s+(?:alt|ust)", option)
+            both_goals_match = re.search(r"\b(var|yok)$", option)
+            if result_match:
+                selected = selected and outcome == result_match.group(1)
+            elif both_goals_match:
+                selected = selected and (
+                    both_scored if both_goals_match.group(1) == "var" else not both_scored
+                )
+        elif "ve var" in option or "ve yok" in option:
+            selected = both_scored if option.endswith("var") else not both_scored
+            result_match = re.match(r"^(1|0|2)\s+ve\s+(?:var|yok)", option)
+            if result_match:
+                selected = selected and outcome == result_match.group(1)
+        elif "cifte sans" in market:
+            outcomes = set(re.findall(r"\b[012]\b", option))
+            selected = bool(outcomes) and outcome in outcomes
+        elif "karsilikli gol" in market:
+            selected = both_scored if option in ("var", "evet") else not both_scored if option in ("yok", "hayir") else False
+        elif "mac sonucu" in market or "yari sonucu" in market:
+            selected = option == outcome
+        elif "tek/cift" in market:
+            is_odd = total_goals % 2 == 1
+            selected = is_odd if option == "tek" else not is_odd if option == "cift" else False
+        elif "alt" in market or "ust" in market or "toplam gol" in market:
+            if "korner" in market:
+                continue
+            home_total = "ev sahibi" in market
+            away_total = "deplasman" in market
+            measured_total = home_goals if home_total else away_goals if away_total else total_goals
+            if re.fullmatch(r"\d+-\d+\s*gol", option):
+                bounds = re.match(r"(\d+)-(\d+)", option)
+                selected = bool(bounds) and int(bounds.group(1)) <= measured_total <= int(bounds.group(2))
+            elif re.match(r"\d+\+\s*gol", option):
+                lower_bound = int(re.match(r"(\d+)\+", option).group(1))
+                selected = measured_total >= lower_bound
+            elif threshold is not None:
+                selected = (
+                    (option == "alt" and measured_total < threshold)
+                    or (option == "ust" and measured_total > threshold)
+                )
+        else:
+            continue
+
+        if selected:
+            matched_weight += probability
+
+    return matched_weight / total_weight if total_weight else None
+
+
+def recommend_iddaa_bet(
+    home_team,
+    away_team,
+    home_matches,
+    away_matches,
+    kickoff_date,
+    markets,
+):
+    home_recent = recent_team_results(home_team, home_matches, kickoff_date)
+    home_at_home = recent_team_results(home_team, home_matches, kickoff_date, venue="home")
+    away_recent = recent_team_results(away_team, away_matches, kickoff_date)
+    away_away = recent_team_results(away_team, away_matches, kickoff_date, venue="away")
+    home_form = summarize_team_form(home_team, home_recent)
+    home_venue_form = summarize_team_form(home_team, home_at_home)
+    away_form = summarize_team_form(away_team, away_recent)
+    away_venue_form = summarize_team_form(away_team, away_away)
+
+    if not home_recent or not away_recent:
+        raise ValueError("Tahmin için iki takımın da Mackolik'te oynanmış maç verisi bulunamadı.")
+
+    home_expected_goals = expected_goals_from_form(
+        home_form, home_venue_form, away_form, away_venue_form
+    )
+    away_expected_goals = expected_goals_from_form(
+        away_form, away_venue_form, home_form, home_venue_form
+    )
+
+    h2h_matches = {}
+    for history in (home_matches, away_matches):
+        for dated_matches in history.values():
+            for match in dated_matches:
+                if (
+                    match.get("played")
+                    and match["date"] < kickoff_date
+                    and (
+                        (
+                            same_team_name(match["home"], home_team)
+                            and same_team_name(match["away"], away_team)
+                        )
+                        or (
+                            same_team_name(match["home"], away_team)
+                            and same_team_name(match["away"], home_team)
+                        )
+                    )
+                ):
+                    h2h_matches[match["match_id"]] = match
+    h2h_recent = sorted(
+        h2h_matches.values(),
+        key=lambda match: match["date"],
+        reverse=True,
+    )[:5]
+    h2h_home_form = summarize_team_form(home_team, h2h_recent)
+    h2h_away_form = summarize_team_form(away_team, h2h_recent)
+    if h2h_recent:
+        h2h_weight = min(0.2, 0.08 * len(h2h_recent))
+        home_expected_goals = (
+            home_expected_goals * (1 - h2h_weight) + h2h_home_form["goals_for"] * h2h_weight
+        )
+        away_expected_goals = (
+            away_expected_goals * (1 - h2h_weight) + h2h_away_form["goals_for"] * h2h_weight
+        )
+
+    full_time_scores = build_score_probabilities(home_expected_goals, away_expected_goals)
+    first_half_scores = build_score_probabilities(
+        home_expected_goals,
+        away_expected_goals,
+        multiplier=0.45,
+    )
+    second_half_scores = build_score_probabilities(
+        home_expected_goals,
+        away_expected_goals,
+        multiplier=0.45,
+    )
+    candidates = []
+    for market in markets:
+        for option in market.get("options", []):
+            probability = market_option_probability(
+                market["name"],
+                option["name"],
+                full_time_scores,
+                first_half_scores,
+                second_half_scores,
+            )
+            try:
+                odd = float(option["odd"].replace(",", "."))
+            except (AttributeError, ValueError):
+                continue
+            if probability is None or odd <= 1:
+                continue
+
+            candidates.append(
+                {
+                    "market": market["name"],
+                    "option": option["name"],
+                    "odd": option["odd"],
+                    "probability": round(probability * 100, 1),
+                    "implied_probability": round(100 / odd, 1),
+                    "edge": round((probability * odd - 1) * 100, 1),
+                }
+            )
+
+    if not candidates:
+        raise ValueError("iddaa.com oranları içinde modelin hesaplayabildiği bir bahis seçeneği bulunamadı.")
+
+    viable_candidates = [candidate for candidate in candidates if candidate["probability"] >= 15]
+    positive_value_candidates = [
+        candidate for candidate in viable_candidates if candidate["edge"] > 0
+    ]
+    if positive_value_candidates:
+        recommended = max(
+            positive_value_candidates,
+            key=lambda candidate: (candidate["edge"], candidate["probability"]),
+        )
+        recommendation_type = "Model oranına göre pozitif beklenti"
+    else:
+        recommended = max(
+            viable_candidates or candidates,
+            key=lambda candidate: candidate["probability"],
+        )
+        recommendation_type = "En yüksek model olasılığı; pozitif oran avantajı yok"
+
+    alternatives = sorted(
+        candidates,
+        key=lambda candidate: (candidate["probability"], candidate["edge"]),
+        reverse=True,
+    )[:5]
+    h2h_summary = [
+        {
+            "date": match["date"].strftime("%d.%m.%Y"),
+            "home": match["home"],
+            "score": match["score"],
+            "away": match["away"],
+        }
+        for match in h2h_recent
+    ]
+    return {
+        "home_team": home_team,
+        "away_team": away_team,
+        "home_form": home_form,
+        "home_venue_form": home_venue_form,
+        "away_form": away_form,
+        "away_venue_form": away_venue_form,
+        "h2h_home_form": h2h_home_form,
+        "h2h_away_form": h2h_away_form,
+        "h2h_matches": h2h_summary,
+        "home_expected_goals": round(home_expected_goals, 2),
+        "away_expected_goals": round(away_expected_goals, 2),
+        "recommended": recommended,
+        "recommendation_type": recommendation_type,
+        "alternatives": alternatives,
+        "analyzed_market_count": len(candidates),
+    }
+
+
+def analyze_mackolik_fixture(match):
+    if not match.get("iddaa_event_id"):
+        raise ValueError("Bu maç iddaa.com bahis bülteniyle eşleştirilemedi.")
+
+    match_date_parts = match["date"].replace(".", "/").split("/")
+    if len(match_date_parts) != 3:
+        raise ValueError("Maç tarihi analiz için okunamadı.")
+    day, month, year = map(int, match_date_parts)
+    kickoff_date = date(year, month, day)
+
+    home_slug = team_slug(match["home"])
+    away_slug = team_slug(match["away"])
+    if home_slug == away_slug:
+        raise ValueError("Aynı takım eşleşmesi için analiz oluşturulamıyor.")
+
+    home_history = fetch_mackolik_team_matches(home_slug, match["home"])
+    away_history = fetch_mackolik_team_matches(away_slug, match["away"])
+    markets_by_id = fetch_iddaa_match_markets([match["iddaa_event_id"]])
+    markets = markets_by_id.get(match["iddaa_event_id"], [])
+    if not markets:
+        raise ValueError("iddaa.com’da bu maç için açık bahis seçeneği bulunamadı.")
+
+    prediction = recommend_iddaa_bet(
+        match["home"],
+        match["away"],
+        home_history,
+        away_history,
+        kickoff_date,
+        markets,
+    )
+    return prediction, markets
+
+
+@app.route("/iddaa-bot", methods=["GET", "POST"])
+def iddaa_bot():
+    matches = []
+    page_error = None
+    prediction = None
+    selected_match_id = request.form.get("match_id", "")
+    markets = []
+    try:
+        daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
+        if odds_error is not None:
+            raise odds_error
+        daily_matches = [
+            match
+            for match in daily_matches
+            if match["match_status"] == "upcoming"
+        ]
+        matches = [
+            match
+            for match in daily_matches
+            if has_open_iddaa_option(iddaa_markets.get(match["iddaa_event_id"], []))
+        ]
+    except requests.RequestException as error:
+        app.logger.warning("İddaa botu için Mackolik/iddaa maçları alınamadı: %s", error)
+        page_error = "Mackolik veya iddaa.com maç bilgilerine şu anda erişilemiyor."
+    except ValueError:
+        app.logger.warning("İddaa botu için Mackolik/iddaa maç bilgileri çözümlenemedi.")
+        page_error = "Mackolik veya iddaa.com maç bilgileri şu anda okunamıyor."
+
+    if request.method == "POST" and page_error is None:
+        match = next(
+            (item for item in matches if item["match_id"] == selected_match_id),
+            None,
+        )
+        if match is None:
+            page_error = "Lütfen listeden yaklaşan bir maçı seçin."
+        else:
+            try:
+                prediction, markets = analyze_mackolik_fixture(match)
+            except ValueError as error:
+                page_error = str(error)
+            except requests.RequestException as error:
+                app.logger.warning("İddaa botu için Mackolik/iddaa verisi alınamadı: %s", error)
+                response = getattr(error, "response", None)
+                if response is not None and response.status_code in MACKOLIK_RETRYABLE_STATUS_CODES:
+                    page_error = (
+                        "Mackolik veya iddaa.com geçici olarak yanıt vermedi. "
+                        "Lütfen birkaç saniye sonra yeniden deneyin."
+                    )
+                else:
+                    page_error = (
+                        "Maç analizi için Mackolik veya iddaa.com verilerine şu anda erişilemiyor. "
+                        "Lütfen tekrar deneyin."
+                    )
+
+    return render_template(
+        "iddaa_bot.html",
+        matches=matches,
+        page_error=page_error,
+        prediction=prediction,
+        markets=markets,
+        selected_match_id=selected_match_id,
+        today=date.today().strftime("%d.%m.%Y"),
+    )
+
+
+@app.route("/")
+def index():
+    if "team" not in request.args:
+        try:
+            matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
+        except requests.RequestException:
+            app.logger.exception("Mackolik canlı maç verisi alınamadı.")
+            matches = []
+            live_error = "Mackolik canlı maç verisine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
+            iddaa_markets = {}
+            odds_error = None
+        except ValueError:
+            app.logger.exception("Mackolik canlı maç verisi çözümlenemedi.")
+            matches = []
+            live_error = "Mackolik canlı maç verisi şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
+            iddaa_markets = {}
+            odds_error = None
+        else:
+            live_error = None
+            if odds_error is not None:
+                app.logger.warning("iddaa.com bahis verileri alınamadı: %s", odds_error)
+                if isinstance(odds_error, requests.RequestException):
+                    odds_error = "iddaa.com bahis verilerine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
+                else:
+                    odds_error = "iddaa.com bahis verileri şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
+                iddaa_markets = {}
+            else:
+                for match in matches:
+                    match["has_iddaa_odds"] = has_open_iddaa_option(
+                        iddaa_markets.get(match["iddaa_event_id"], [])
+                    )
+
+        return render_template(
+            "live.html",
+            matches=matches,
+            live_matches=[match for match in matches if match["is_live"]],
+            finished_matches=[match for match in matches if match["is_finished"]],
+            upcoming_matches=[
+                match for match in matches if match["match_status"] in ("upcoming", "postponed")
+            ],
+            today=date.today().strftime("%d.%m.%Y"),
+            error=live_error,
+            iddaa_markets=iddaa_markets,
+            odds_error=odds_error,
+        )
+
+    team_input = request.args.get("team", "Fenerbahçe").strip()
+    comparison_home_input = request.args.get("comparison_home", "").strip()
+    comparison_away_input = request.args.get("comparison_away", "").strip()
+    if not team_input:
+        team_input = "Fenerbahçe"
+
+    try:
+        slug = team_slug(team_input)
+        team_name, matches, upcoming_match, stats = fetch_team_fixtures(slug, team_input)
+    except ValueError as error:
+        return render_template(
+            "index.html",
+            team_input=team_input,
+            team_name=team_input,
+            team_logo="",
+            season_label=current_season_label(),
+            matches=[],
+            upcoming_match=None,
+            stats={"wins": 0, "draws": 0, "losses": 0},
+            error=str(error),
+            comparison_home_input=comparison_home_input,
+            comparison_away_input=comparison_away_input,
+            prediction=None,
+            prediction_error=None,
+        ), 404
+    except requests.RequestException:
+        app.logger.exception("Sporx takım fikstürü alınamadı.")
+        return render_template(
+            "index.html",
+            team_input=team_input,
+            team_name=team_input,
+            team_logo="",
+            season_label=current_season_label(),
+            matches=[],
+            upcoming_match=None,
+            stats={"wins": 0, "draws": 0, "losses": 0},
+            error="Sporx sayfasına şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin.",
+            comparison_home_input=comparison_home_input,
+            comparison_away_input=comparison_away_input,
+            prediction=None,
+            prediction_error=None,
+        ), 502
+
+    prediction = None
+    prediction_error = None
+    if comparison_home_input or comparison_away_input:
+        try:
+            if not comparison_home_input or not comparison_away_input:
+                raise ValueError("Tahmin için iki takımın adını da girin.")
+
+            home_slug = team_slug(comparison_home_input)
+            away_slug = team_slug(comparison_away_input)
+            if home_slug == away_slug:
+                raise ValueError("Karşılaştırma için iki farklı takım seçin.")
+
+            if home_slug == slug:
+                home_name, home_matches = team_name, matches
+            else:
+                home_name, home_matches, _, _ = fetch_team_fixtures(
+                    home_slug, comparison_home_input, include_statistics=False
+                )
+
+            if away_slug == slug:
+                away_name, away_matches = team_name, matches
+            elif away_slug == home_slug:
+                away_name, away_matches = home_name, home_matches
+            else:
+                away_name, away_matches, _, _ = fetch_team_fixtures(
+                    away_slug, comparison_away_input, include_statistics=False
+                )
+
+            prediction = predict_match(home_name, home_matches, away_name, away_matches)
+        except ValueError as error:
+            prediction_error = str(error)
+        except requests.RequestException:
+            app.logger.exception("Takım karşılaştırması için fikstür alınamadı.")
+            prediction_error = "Tahmin için takım fikstürlerine şu anda erişilemiyor."
+
+    return render_template(
+        "index.html",
+        team_input=team_input,
+        team_name=team_name,
+        team_logo=next(
+            (
+                match["home_logo"]
+                if same_team_name(match["home"], team_name)
+                else match["away_logo"]
+                for match in matches
+                if (
+                    (same_team_name(match["home"], team_name) and match["home_logo"])
+                    or (same_team_name(match["away"], team_name) and match["away_logo"])
+                )
+            ),
+            "",
+        ),
+        season_label=current_season_label(),
+        matches=matches,
+        upcoming_match=upcoming_match,
+        stats=stats,
+        error=None,
+        comparison_home_input=comparison_home_input,
+        comparison_away_input=comparison_away_input,
+        prediction=prediction,
+        prediction_error=prediction_error,
+    )
+
+
+def run_desktop_app():
+    import webview
+
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    server_thread = Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+
+    try:
+        webview.create_window(
+            "Maç Çek",
+            f"http://127.0.0.1:{server.server_port}",
+            width=1280,
+            height=900,
+            min_size=(800, 600),
+        )
+        webview.start(gui="edgechromium")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    run_desktop_app()

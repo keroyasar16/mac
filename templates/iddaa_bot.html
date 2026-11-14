@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080d18">
+    <title>İddaa Tahmin Botu | Maç Çek</title>
+    <style>
+        :root {
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+            color-scheme: dark;
+            color: #e8edf7;
+            background: #080d18;
+            --navy: #07152e;
+            --yellow: #ffd52a;
+            --muted: #9aa8bd;
+            --surface: #111827;
+            --surface-raised: #172235;
+            --surface-inset: #0c1422;
+            --border: #29364a;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            min-width: 320px;
+            margin: 0;
+            background:
+                radial-gradient(ellipse at 50% -20%, #17243a 0, transparent 55%),
+                #080d18;
+        }
+
+        .hero {
+            padding: 34px 24px 80px;
+            color: #fff;
+            background:
+                linear-gradient(115deg, rgb(7 21 46 / 98%), rgb(13 39 77 / 94%)),
+                repeating-linear-gradient(45deg, transparent 0 34px, rgb(255 255 255 / 3%) 34px 68px);
+        }
+
+        .hero-inner,
+        main {
+            width: min(1050px, 100%);
+            margin: 0 auto;
+        }
+
+        .topline {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            color: #d3deef;
+            font-size: 0.75rem;
+            font-weight: 800;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+        }
+
+        .topline a {
+            padding: 8px 11px;
+            border: 1px solid rgb(255 213 42 / 45%);
+            border-radius: 6px;
+            color: var(--yellow);
+            letter-spacing: 0.02em;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .topline a:hover {
+            background: rgb(255 213 42 / 10%);
+        }
+
+        h1 {
+            margin: 44px 0 0;
+            font-size: clamp(2rem, 5vw, 3.25rem);
+            font-weight: 900;
+            letter-spacing: -0.045em;
+            line-height: 1.05;
+        }
+
+        .hero p {
+            max-width: 680px;
+            margin: 13px 0 0;
+            color: #c1cde0;
+            font-size: 0.96rem;
+            line-height: 1.6;
+        }
+
+        main {
+            position: relative;
+            margin-top: -44px;
+            padding: 0 24px 42px;
+        }
+
+        .panel {
+            margin-bottom: 18px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+            box-shadow: 0 14px 34px rgb(0 0 0 / 24%);
+        }
+
+        .panel-heading {
+            padding: 19px 22px;
+            border-bottom: 1px solid var(--border);
+            background: linear-gradient(110deg, #172338, #111a29);
+        }
+
+        h2 {
+            margin: 0;
+            font-size: 1.04rem;
+            font-weight: 900;
+        }
+
+        .panel-heading p {
+            margin: 6px 0 0;
+            color: var(--muted);
+            font-size: 0.78rem;
+            line-height: 1.5;
+        }
+
+        .match-form {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: end;
+            gap: 12px;
+            padding: 20px 22px;
+        }
+
+        .match-field {
+            display: grid;
+            flex: 1 1 320px;
+            gap: 7px;
+        }
+
+        .match-field label {
+            color: #d3deef;
+            font-size: 0.75rem;
+            font-weight: 850;
+        }
+
+        select {
+            width: 100%;
+            min-height: 43px;
+            padding: 10px 12px;
+            border: 1px solid #3b4b64;
+            border-radius: 6px;
+            outline: none;
+            background: #0c1422;
+            color: #e8edf7;
+            font: inherit;
+            font-size: 0.82rem;
+        }
+
+        select:focus-visible,
+        button:focus-visible,
+        a:focus-visible {
+            outline: 2px solid var(--yellow);
+            outline-offset: 3px;
+        }
+
+        .match-form button {
+            min-height: 43px;
+            padding: 10px 16px;
+            border: 0;
+            border-radius: 6px;
+            background: var(--yellow);
+            color: var(--navy);
+            font: inherit;
+            font-size: 0.8rem;
+            font-weight: 900;
+            cursor: pointer;
+        }
+
+        .match-form button:not(:disabled):hover {
+            background: #ffe478;
+        }
+
+        .match-form button:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
+        .message {
+            margin: 0 0 18px;
+            padding: 16px 19px;
+            border: 1px solid #60313b;
+            border-radius: 9px;
+            background: #2b1820;
+            color: #ff939d;
+            font-size: 0.86rem;
+            line-height: 1.5;
+        }
+
+        .recommendation {
+            padding: 21px;
+            border: 1px solid #77622b;
+            border-radius: 11px;
+            background: linear-gradient(125deg, #302a19, #1b202b 68%);
+        }
+
+        .recommendation-label {
+            color: #f5d774;
+            font-size: 0.69rem;
+            font-weight: 900;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+        }
+
+        .recommendation h2 {
+            margin-top: 9px;
+            font-size: clamp(1.2rem, 3vw, 1.65rem);
+        }
+
+        .recommendation-pick {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .recommendation-pick strong {
+            color: #fff;
+            font-size: 1rem;
+        }
+
+        .odds-chip {
+            padding: 6px 9px;
+            border: 1px solid #62542d;
+            border-radius: 6px;
+            background: rgb(255 213 42 / 8%);
+            color: #f5d774;
+            font-size: 0.76rem;
+            font-weight: 850;
+        }
+
+        .probability {
+            display: flex;
+            align-items: baseline;
+            gap: 5px;
+            margin-top: 14px;
+            color: #fff;
+        }
+
+        .probability strong {
+            color: var(--yellow);
+            font-size: 2.4rem;
+            font-weight: 950;
+            letter-spacing: -0.04em;
+        }
+
+        .probability span {
+            color: #d3deef;
+            font-size: 0.85rem;
+            font-weight: 750;
+        }
+
+        .recommendation-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 18px;
+            margin-top: 12px;
+            color: #c1cde0;
+            font-size: 0.74rem;
+        }
+
+        .analysis-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            padding: 16px;
+        }
+
+        .form-card {
+            min-width: 0;
+            padding: 15px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--surface-inset);
+        }
+
+        .form-card h3 {
+            margin: 0;
+            color: #dce7f7;
+            font-size: 0.84rem;
+            font-weight: 900;
+        }
+
+        .form-card .form-sequence {
+            margin: 9px 0;
+            color: var(--yellow);
+            font-size: 0.9rem;
+            font-weight: 900;
+        }
+
+        .form-meta {
+            color: var(--muted);
+            font-size: 0.72rem;
+            line-height: 1.7;
+        }
+
+        .h2h-list {
+            display: grid;
+            gap: 8px;
+            padding: 16px;
+        }
+
+        .h2h-item {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            background: var(--surface-inset);
+            color: #dce7f7;
+            font-size: 0.76rem;
+        }
+
+        .h2h-item time {
+            color: var(--muted);
+        }
+
+        .alternatives {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+        }
+
+        th,
+        td {
+            padding: 11px 14px;
+            border-bottom: 1px solid #263348;
+            font-size: 0.74rem;
+        }
+
+        th {
+            color: var(--muted);
+            font-size: 0.66rem;
+            font-weight: 850;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+
+        td {
+            color: #dce7f7;
+        }
+
+        td strong {
+            color: var(--yellow);
+        }
+
+        .note {
+            margin: 0;
+            padding: 16px 20px;
+            color: var(--muted);
+            font-size: 0.71rem;
+            line-height: 1.65;
+        }
+
+        .footer {
+            display: flex;
+            justify-content: space-between;
+            gap: 14px;
+            color: var(--muted);
+            font-size: 0.72rem;
+        }
+
+        .footer a {
+            color: #9bc0ff;
+            font-weight: 800;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        @media (max-width: 620px) {
+            .hero {
+                padding: 25px 17px 72px;
+            }
+
+            .topline {
+                align-items: flex-start;
+                font-size: 0.65rem;
+                letter-spacing: 0.06em;
+            }
+
+            .topline a {
+                padding: 7px 8px;
+            }
+
+            h1 {
+                margin-top: 32px;
+            }
+
+            main {
+                padding: 0 13px 30px;
+            }
+
+            .panel-heading {
+                padding: 16px;
+            }
+
+            .match-form {
+                padding: 16px;
+            }
+
+            .match-form button {
+                width: 100%;
+            }
+
+            .analysis-grid {
+                grid-template-columns: minmax(0, 1fr);
+                padding: 12px;
+            }
+
+            .recommendation {
+                padding: 17px;
+            }
+
+            .footer {
+                flex-direction: column;
+            }
+        }
+
+        :root {
+            background: #0a110e;
+            --navy: #101d17;
+            --yellow: #c5f36b;
+            --muted: #9baa9f;
+            --surface: #111b16;
+            --surface-raised: #17241d;
+            --surface-inset: #0d1511;
+            --border: #26372d;
+            color: #edf5ef;
+        }
+
+        body {
+            background:
+                radial-gradient(ellipse at 50% -18%, rgb(39 75 54 / 42%), transparent 50%),
+                #0a110e;
+        }
+
+        .hero {
+            position: relative;
+            overflow: hidden;
+            background:
+                radial-gradient(ellipse at 82% 0%, rgb(104 153 85 / 18%), transparent 34%),
+                linear-gradient(125deg, #10271d, #0b1711 72%);
+        }
+
+        .hero::after {
+            position: absolute;
+            right: -80px;
+            bottom: -240px;
+            width: 440px;
+            height: 440px;
+            border: 1px solid rgb(197 243 107 / 12%);
+            border-radius: 50%;
+            box-shadow: 0 0 0 36px rgb(197 243 107 / 3%), 0 0 0 72px rgb(197 243 107 / 2%);
+            content: "";
+            pointer-events: none;
+        }
+
+        .hero-inner,
+        main {
+            position: relative;
+            z-index: 1;
+        }
+
+        .topline {
+            letter-spacing: 0.1em;
+        }
+
+        .topline a {
+            border-color: rgb(197 243 107 / 32%);
+            border-radius: 999px;
+            background: rgb(197 243 107 / 8%);
+            color: var(--yellow);
+            transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+        }
+
+        .topline a:hover {
+            transform: translateY(-1px);
+            border-color: rgb(197 243 107 / 58%);
+            background: rgb(197 243 107 / 14%);
+        }
+
+        h1 {
+            letter-spacing: -0.055em;
+        }
+
+        .hero p {
+            color: #b7c8bb;
+        }
+
+        .panel {
+            border-color: var(--border);
+            border-radius: 16px;
+            background: rgb(17 27 22 / 96%);
+            box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
+        }
+
+        .panel-heading {
+            background: linear-gradient(110deg, #17251d, #111b16);
+        }
+
+        .panel-heading p {
+            color: var(--muted);
+        }
+
+        .match-field label {
+            color: #d3e2d6;
+        }
+
+        select {
+            min-height: 46px;
+            border-color: #344a3a;
+            border-radius: 11px;
+            background: #0d1511;
+            transition: border-color 150ms ease, box-shadow 150ms ease;
+        }
+
+        select:focus-visible {
+            border-color: #a4d75c;
+        }
+
+        select:focus,
+        button:focus-visible,
+        a:focus-visible {
+            outline-color: #c5f36b;
+        }
+
+        .match-form button {
+            min-height: 46px;
+            border-radius: 11px;
+            background: var(--yellow);
+            color: #162114;
+            transition: transform 150ms ease, background 150ms ease;
+        }
+
+        .match-form button:not(:disabled):hover {
+            transform: translateY(-1px);
+            background: #d7fa9a;
+        }
+
+        .match-form button:disabled {
+            background: #33452e;
+            color: #a8b99c;
+            opacity: 0.75;
+        }
+
+        .message {
+            border-color: #60343b;
+            border-radius: 12px;
+            background: #2b1c20;
+            color: #ff9aa4;
+        }
+
+        .recommendation {
+            position: relative;
+            overflow: hidden;
+            border-color: #526d39;
+            border-radius: 14px;
+            background:
+                radial-gradient(ellipse at 100% 0%, rgb(197 243 107 / 13%), transparent 44%),
+                linear-gradient(125deg, #203021, #151e17 70%);
+        }
+
+        .recommendation::after {
+            position: absolute;
+            top: -95px;
+            right: -70px;
+            width: 220px;
+            height: 220px;
+            border: 1px solid rgb(197 243 107 / 12%);
+            border-radius: 50%;
+            box-shadow: 0 0 0 24px rgb(197 243 107 / 3%);
+            content: "";
+            pointer-events: none;
+        }
+
+        .recommendation-label,
+        .odds-chip {
+            color: #d7f49c;
+        }
+
+        .odds-chip {
+            border-color: rgb(197 243 107 / 24%);
+            border-radius: 999px;
+            background: rgb(197 243 107 / 9%);
+        }
+
+        .probability strong {
+            color: var(--yellow);
+        }
+
+        .analysis-grid {
+            gap: 14px;
+            padding: 18px;
+        }
+
+        .form-card,
+        .h2h-item {
+            border-color: #2b3c30;
+            border-radius: 12px;
+            background: #121d16;
+        }
+
+        .form-card h3 {
+            color: #e5eee7;
+        }
+
+        .form-card .form-sequence {
+            color: var(--yellow);
+        }
+
+        .h2h-list {
+            gap: 9px;
+            padding: 18px;
+        }
+
+        .h2h-item {
+            padding: 12px 14px;
+            color: #dce7df;
+        }
+
+        .alternatives {
+            scrollbar-color: #435b48 #111b16;
+        }
+
+        th,
+        td {
+            border-bottom-color: #26372d;
+        }
+
+        th {
+            background: #17251d;
+            color: #9baa9f;
+        }
+
+        td {
+            color: #dce7df;
+        }
+
+        tbody tr {
+            transition: background 140ms ease;
+        }
+
+        tbody tr:hover {
+            background: #1a2a20;
+        }
+
+        td strong {
+            color: var(--yellow);
+        }
+
+        .note {
+            border-top: 1px solid #26372d;
+            color: var(--muted);
+        }
+
+        .footer {
+            padding-top: 14px;
+            border-top: 1px solid #26372d;
+        }
+
+        .footer a {
+            color: var(--yellow);
+        }
+
+        @media (max-width: 620px) {
+            .topline {
+                letter-spacing: 0.04em;
+            }
+
+            .topline a {
+                padding: 8px 11px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                scroll-behavior: auto !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-inner">
+            <nav class="topline" aria-label="Sayfa gezinme">
+                <span>Maç Çek · İddaa Tahmin Botu</span>
+                <a href="/">← Maç listesine dön</a>
+            </nav>
+            <h1>Maç formuna göre bahis analizi</h1>
+            <p>Son 5 maç, ev sahibi takımın iç saha sonuçları, deplasman takımının dış saha sonuçları ve aralarındaki son maçları birlikte değerlendirir. Oranlar iddaa.com’dan; maç ve form verileri Mackolik’ten alınır.</p>
+        </div>
+    </header>
+
+    <main>
+        <section class="panel" aria-labelledby="match-selection-title">
+            <div class="panel-heading">
+                <h2 id="match-selection-title">Analiz edilecek maçı seç</h2>
+                <p>{{ today }} tarihli, Mackolik’te oynanmamış görünen karşılaşmalar.</p>
+            </div>
+            <form class="match-form" method="post" action="/iddaa-bot">
+                <div class="match-field">
+                    <label for="match-id">Maç</label>
+                    <select id="match-id" name="match_id" required>
+                        {% if matches %}
+                            <option value="">Bir maç seçin</option>
+                        {% else %}
+                            <option value="">Açık iddaa seçeneği olan maç bulunamadı</option>
+                        {% endif %}
+                        {% for match in matches %}
+                            <option value="{{ match.match_id }}" {% if selected_match_id == match.match_id %}selected{% endif %}>
+                                {{ match.time }} · {{ match.home }} - {{ match.away }} · {{ match.league }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="submit" {% if not matches %}disabled{% endif %}>İddaa analizi oluştur</button>
+            </form>
+        </section>
+
+        {% if page_error %}
+            <p class="message" role="alert">{{ page_error }}</p>
+        {% endif %}
+
+        {% if prediction %}
+            <section class="panel" aria-labelledby="recommendation-title">
+                <div class="panel-heading">
+                    <h2 id="recommendation-title">{{ prediction.home_team }} – {{ prediction.away_team }}</h2>
+                    <p>Mackolik form verileri ve iddaa.com’un güncel açık oranları karşılaştırıldı.</p>
+                </div>
+                <div style="padding: 18px;">
+                    <div class="recommendation">
+                        <span class="recommendation-label">{{ prediction.recommendation_type }}</span>
+                        <h2>{{ prediction.recommended.market }}</h2>
+                        <div class="recommendation-pick">
+                            <strong>{{ prediction.recommended.option }}</strong>
+                            <span class="odds-chip">iddaa oranı {{ prediction.recommended.odd }}</span>
+                        </div>
+                        <div class="probability">
+                            <strong>%{{ prediction.recommended.probability }}</strong>
+                            <span>model olasılığı</span>
+                        </div>
+                        <div class="recommendation-meta">
+                            <span>Oranın ima ettiği olasılık: %{{ prediction.recommended.implied_probability }}</span>
+                            <span>Model beklenen getirisi: %{{ prediction.recommended.edge }}</span>
+                            <span>Beklenen gol: {{ prediction.home_expected_goals }} – {{ prediction.away_expected_goals }}</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="analysis-grid">
+                    {% for form in [prediction.home_form, prediction.home_venue_form, prediction.away_form, prediction.away_venue_form] %}
+                        <article class="form-card">
+                            <h3>
+                                {% if loop.index == 1 %}{{ form.team }} · Son 5 maç
+                                {% elif loop.index == 2 %}{{ form.team }} · İç saha son 5
+                                {% elif loop.index == 3 %}{{ form.team }} · Son 5 maç
+                                {% else %}{{ form.team }} · Deplasman son 5{% endif %}
+                            </h3>
+                            <p class="form-sequence">{{ form.form }}</p>
+                            <div class="form-meta">
+                                {{ form.count }} maç · {{ form.wins }}G / {{ form.draws }}B / {{ form.losses }}M<br>
+                                Attığı gol {{ form.goals_for }} · Yediği gol {{ form.goals_against }}
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            </section>
+
+            <section class="panel" aria-labelledby="h2h-title">
+                <div class="panel-heading">
+                    <h2 id="h2h-title">İki takımın karşılaşmaları</h2>
+                    <p>
+                        {% if prediction.h2h_matches %}
+                            Son {{ prediction.h2h_matches|length }} Mackolik karşılaşması; modelde ev sahibi ekibin {{ prediction.h2h_home_form.wins }} galibiyet, {{ prediction.h2h_home_form.draws }} beraberlik, {{ prediction.h2h_home_form.losses }} mağlubiyet kaydı var.
+                        {% else %}
+                            Mackolik’te bu iki takım için erişilebilir eski karşılaşma bulunamadı; analiz form ve saha verileriyle yapıldı.
+                        {% endif %}
+                    </p>
+                </div>
+                {% if prediction.h2h_matches %}
+                    <div class="h2h-list">
+                        {% for match in prediction.h2h_matches %}
+                            <div class="h2h-item">
+                                <span>{{ match.home }} <strong>{{ match.score }}</strong> {{ match.away }}</span>
+                                <time>{{ match.date }}</time>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </section>
+
+            <section class="panel" aria-labelledby="alternatives-title">
+                <div class="panel-heading">
+                    <h2 id="alternatives-title">Modelin hesapladığı diğer seçenekler</h2>
+                    <p>Yalnızca maç sonucu, çifte şans, gol alt/üstü ve karşılıklı gol gibi mevcut form verileriyle hesaplanabilen pazarlar gösterilir.</p>
+                </div>
+                <div class="alternatives">
+                    <table>
+                        <thead>
+                            <tr><th>Pazar</th><th>Seçim</th><th>Oran</th><th>Olasılık</th><th>Model beklenen getirisi</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for option in prediction.alternatives %}
+                                <tr>
+                                    <td>{{ option.market }}</td>
+                                    <td>{{ option.option }}</td>
+                                    <td>{{ option.odd }}</td>
+                                    <td><strong>%{{ option.probability }}</strong></td>
+                                    <td>%{{ option.edge }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="note">Olasılıklar son maçların gol dağılımını kullanan basit Poisson model tahminidir; gerçek sonuç garantisi değildir. Öneri, yalnızca modelin hesaplayabildiği açık oranlı seçenekler arasındadır. Bahis kayıp riski taşır; bütçenizi aşmayın.</p>
+            </section>
+        {% endif %}
+
+        <footer class="footer">
+            <span>Maç ve takım geçmişi: Mackolik · Bahis pazarları ve oranlar: iddaa.com</span>
+            <a href="https://www.iddaa.com/program/futbol" target="_blank" rel="noopener noreferrer">iddaa.com ↗</a>
+        </footer>
+    </main>
+</body>
+</html>
