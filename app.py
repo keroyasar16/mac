@@ -1,4 +1,6 @@
 import gzip
+import os
+import random
 import re
 import sys
 import time
@@ -9,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from math import exp, factorial
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -53,7 +55,8 @@ INVALID_SLUG_CHARACTERS = re.compile(r"[^a-z0-9-]")
 SCORE_GOALS_PATTERN = re.compile(r"^\s*(\d+)\s*-\s*(\d+)")
 MACKOLIK_MATCH_ID_PATTERN = re.compile(r"/mac/[^/]+/([a-z0-9]+)$")
 MACKOLIK_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
-MACKOLIK_REQUEST_ATTEMPTS = 3
+MACKOLIK_REQUEST_ATTEMPTS = 5
+MACKOLIK_MAX_RETRY_AFTER = 8
 TURKISH_MONTHS = {
     "ocak": 1,
     "subat": 2,
@@ -128,23 +131,86 @@ def mackolik_headers():
     }
 
 
+def outbound_proxies():
+    """Railway gibi veri merkezi IP'leri engellenirse OUTBOUND_PROXY değişkeniyle proxy kullanılabilir."""
+    proxy = os.environ.get("OUTBOUND_PROXY", "").strip()
+    return {"http": proxy, "https": proxy} if proxy else None
+
+
+def _retry_delay(attempt, response=None):
+    delay = 0.8 * (2**attempt) + random.uniform(0, 0.4)
+    retry_after = response.headers.get("Retry-After", "") if response is not None else ""
+    if retry_after.isdigit():
+        delay = max(delay, min(int(retry_after), MACKOLIK_MAX_RETRY_AFTER))
+    return delay
+
+
 def mackolik_get(url, **kwargs):
+    """GET isteği: geçici hatalarda (429/5xx/zaman aşımı) artan beklemeyle tekrar dener.
+
+    Tüm denemeler başarısız olursa son yanıtı döndürür (çağıran raise_for_status çağırır)
+    veya bağlantı hatasını yükseltir.
+    """
+    kwargs.setdefault("proxies", outbound_proxies())
+    last_error = None
     for attempt in range(MACKOLIK_REQUEST_ATTEMPTS):
+        response = None
         try:
             response = requests.get(url, **kwargs)
-        except (requests.ConnectionError, requests.Timeout):
-            if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
-                raise
+        except (requests.ConnectionError, requests.Timeout) as error:
+            last_error = error
         else:
-            if (
-                response.status_code not in MACKOLIK_RETRYABLE_STATUS_CODES
-                or attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS
-            ):
+            if response.status_code not in MACKOLIK_RETRYABLE_STATUS_CODES:
+                return response
+            app.logger.warning(
+                "Geçici HTTP %s (%s), deneme %s/%s",
+                response.status_code,
+                urlparse(url).netloc,
+                attempt + 1,
+                MACKOLIK_REQUEST_ATTEMPTS,
+            )
+            if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
                 return response
 
-        time.sleep(0.5 * (2**attempt))
+        if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
+            break
+        time.sleep(_retry_delay(attempt, response))
 
+    if last_error is not None:
+        raise last_error
     raise RuntimeError("Mackolik isteği tamamlanamadı.")
+
+
+_TTL_CACHE = {}
+_TTL_LOCK = Lock()
+
+
+def ttl_cache(ttl, stale_ttl=6 * 3600):
+    """Sonuçları ttl saniye saklar; kaynak hata verirse stale_ttl süresine kadar eski veriyi döndürür."""
+
+    def decorator(func):
+        def wrapper(*args):
+            key = (func.__name__, args)
+            now = time.time()
+            with _TTL_LOCK:
+                cached = _TTL_CACHE.get(key)
+            if cached and now - cached[0] < ttl:
+                return cached[1]
+            try:
+                value = func(*args)
+            except (requests.RequestException, ValueError):
+                if cached and now - cached[0] < stale_ttl:
+                    app.logger.warning("%s yenilenemedi, önbellekteki veri kullanılıyor.", func.__name__)
+                    return cached[1]
+                raise
+            with _TTL_LOCK:
+                _TTL_CACHE[key] = (time.time(), value)
+            return value
+
+        wrapper.__name__ = func.__name__
+        return wrapper
+
+    return decorator
 
 
 def mackolik_team_logo(team_id):
@@ -162,9 +228,9 @@ def iddaa_headers():
     }
 
 
-@lru_cache(maxsize=1)
+@ttl_cache(3600, stale_ttl=7 * 24 * 3600)
 def fetch_iddaa_market_config():
-    response = requests.get(
+    response = mackolik_get(
         IDDAA_MARKET_CONFIG_URL,
         headers=iddaa_headers(),
         timeout=20,
@@ -178,8 +244,9 @@ def fetch_iddaa_market_config():
     return market_config
 
 
+@ttl_cache(45)
 def fetch_iddaa_events():
-    response = requests.get(
+    response = mackolik_get(
         IDDAA_EVENTS_URL,
         params={"st": 1, "type": 0, "version": 0},
         headers=iddaa_headers(),
@@ -341,8 +408,9 @@ def fetch_daily_matches_and_markets():
     return matches, markets, None
 
 
+@ttl_cache(15, stale_ttl=300)
 def fetch_mackolik_live_and_upcoming_matches():
-    response = requests.get(
+    response = mackolik_get(
         MACKOLIK_LIVE_SCORES_URL,
         params={"date": date.today().strftime("%d/%m/%Y")},
         headers={
@@ -456,7 +524,7 @@ def health_check():
     return response
 
 
-@lru_cache(maxsize=128)
+@ttl_cache(6 * 3600, stale_ttl=3 * 24 * 3600)
 def fetch_mackolik_team_matches(slug, requested_name):
     search_response = mackolik_get(
         MACKOLIK_SEARCH_URL,
@@ -537,7 +605,7 @@ def fetch_mackolik_team_matches(slug, requested_name):
 
 @lru_cache(maxsize=512)
 def fetch_match_statistics(stats_url):
-    response = requests.get(
+    response = mackolik_get(
         stats_url,
         headers=mackolik_headers(),
         timeout=(3.05, 8),
@@ -1258,8 +1326,13 @@ def iddaa_bot():
                 response = getattr(error, "response", None)
                 if response is not None and response.status_code in MACKOLIK_RETRYABLE_STATUS_CODES:
                     page_error = (
-                        "Mackolik veya iddaa.com geçici olarak yanıt vermedi. "
-                        "Lütfen birkaç saniye sonra yeniden deneyin."
+                        "Mackolik veya iddaa.com geçici olarak yanıt vermedi "
+                        f"(HTTP {response.status_code}). Lütfen birkaç saniye sonra yeniden deneyin."
+                    )
+                elif response is not None and response.status_code in (401, 403):
+                    page_error = (
+                        "Mackolik veya iddaa.com sunucu isteğini engelledi "
+                        f"(HTTP {response.status_code}). Sunucu IP adresi engellenmiş olabilir."
                     )
                 else:
                     page_error = (
