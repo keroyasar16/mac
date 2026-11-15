@@ -361,7 +361,7 @@
                     <section class="card">
                         <div class="card-head"><h3>Bilgi</h3></div>
                         <ul class="info-list">
-                            <li>{% if sport == 'football' %}Maçlar Mackolik’teki sırayla listelenir. Mackolik yanıt vermezse Sofascore kullanılır.{% else %}Basketbol maçları Sofascore’dan alınır; erişilemezse iddaa.com bülteni kullanılır.{% endif %} Bir maça tıklayınca ayrıntıları sağda açılır.</li>
+                            <li>Futbol ve basketbol maçları Maçkolik'ten alınır; kaynak yanıt vermezse yedek kaynak denenir. Bir maça tıklayınca ayrıntıları sağda açılır. Bugün maçı olmayan liglerin listesi boş olabilir.</li>
                             <li>Skorlar 10 saniyede bir yenilenir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
                             <li>Oranlar iddaa.com’dan alınır ve değişebilir; canlı maçların oranları 15 saniyede bir yenilenir. Takım adına tıklayınca takımın sayfası açılır. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
                         </ul>
@@ -371,7 +371,7 @@
         {% endif %}
 
         <footer class="footer">
-            <span>{% if sport == 'football' %}Maç verisi: Mackolik (yedek: Sofascore){% else %}Maç verisi: Sofascore (yedek: iddaa.com){% endif %} · İstatistikler: Sofascore · Oranlar: iddaa.com</span>
+            <span>Maçlar ve istatistikler: Maçkolik · Yedek: Sofascore · Oranlar: iddaa.com</span>
             <a href="https://www.iddaa.com/program/{{ 'futbol' if sport == 'football' else 'basketbol' }}" target="_blank" rel="noopener noreferrer">iddaa.com bülteni ↗</a>
         </footer>
     </main>
@@ -594,13 +594,25 @@
             }
 
             function applyLiveUpdates(payload) {
+                if (payload.day && payload.day !== {{ today|tojson }}) { window.location.reload(); return; }
                 const updates = new Map(payload.matches.map((m) => [String(m.match_id), m]));
+                const leagues = new Map();
+                payload.matches.forEach((match, order) => {
+                    if (!leagues.has(match.league_label)) leagues.set(match.league_label, leagues.size);
+                    if (!groupsRoot || groupsRoot.querySelector(`[data-match-id="${CSS.escape(String(match.match_id))}"]`)) return;
+                    const block = leagueBlock(groupKey(match.match_status), match.league_label, leagues.get(match.league_label));
+                    const card = makeFavoriteCard(match);
+                    card.dataset.order = String(order);
+                    card.dataset.leagueOrder = String(leagues.get(match.league_label));
+                    block.querySelector('.league-list').append(card);
+                });
                 document.querySelectorAll("[data-match-card]").forEach((card) => {
                     const match = updates.get(card.dataset.matchId);
-                    if (!match) return;
+                    if (!match) { if (card.closest('.groups')) card.remove(); return; }
                     Object.assign(card.dataset, {
                         score: match.score, isLive: String(match.is_live), isFinished: String(match.is_finished),
                         matchStatus: match.match_status, statusLabel: match.status_label,
+                        time: match.time || '', date: match.date || '',
                     });
                     card.classList.remove("live", "finished", "upcoming", "postponed");
                     card.classList.add(match.match_status);
@@ -621,7 +633,9 @@
                 if (liveUpdateInProgress || document.hidden) return;
                 liveUpdateInProgress = true;
                 try {
-                    const response = await fetch(`/api/live-matches?sport=${SPORT}`, { cache: "no-store" });
+                    const params = new URLSearchParams(window.location.search);
+                    params.set('sport', SPORT);
+                    const response = await fetch(`/api/live-matches?${params}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     applyLiveUpdates(await response.json());
                 } catch {
@@ -843,6 +857,11 @@
                 return `<p class="d-note">${esc(labels[data.mode])} · ${data.confirmed ? "Resmî kadro" : "Muhtemel kadro"}</p>${data.rating_message ? `<p class="d-note">${esc(data.rating_message)}</p>` : ""}${teams}<p class="d-source">Kadro: ${esc(data.source || "Sofascore")} · Puan: ${data.rating_source ? esc(data.rating_source) : "mevcut değil"}${stamp ? ` · Güncelleme: ${esc(stamp)}` : ""}</p>`;
             }
 
+            function detailSourceHtml(data) {
+                const stamp = data.updated_at ? new Date(data.updated_at).toLocaleTimeString('tr-TR') : '';
+                return `${data.stale ? '<p class="d-note" role="status">Bağlantı yenilenemedi. Son alınan veri gösteriliyor; yeniden deneniyor.</p>' : ''}<p class="d-source">Kaynak: ${esc(data.source || '')}${stamp ? ` · Son alım: ${esc(stamp)}` : ''}</p>`;
+            }
+
             function renderDetailBody() {
                 const body = document.getElementById("d-body");
                 if (!body || !detailState) return;
@@ -869,11 +888,11 @@
                     else {
                         html += details.incidents.length
                             ? `<div class="d-card"><h4>Maç olayları</h4>${incidentsHtml(details.incidents)}</div>`
-                            : '<div class="d-card"><p class="d-note">Bu maç için henüz kayıtlı bir olay yok.</p></div>';
+                            : `<div class="d-card"><p class="d-note">${details.events_available === false ? 'Bu kaynakta maç olayları yayınlanmıyor.' : 'Bu maç için henüz kayıtlı bir olay yok.'}</p></div>`;
                         const info = details.info || {};
                         const lines = [["Stadyum", [info.stadium, info.city].filter(Boolean).join(", ")], ["Hakem", info.referee], ["Hafta / tur", info.round]].filter(([, v]) => v);
                         if (lines.length) html += `<div class="d-card"><h4>Maç bilgisi</h4>${lines.map(([k, v]) => `<div class="res-row"><span>${k}</span><span style="color:var(--text)">${esc(v)}</span></div>`).join("")}</div>`;
-                        html += `<p class="d-source">Kaynak: ${esc(details.source)}</p>`;
+                        html += detailSourceHtml(details);
                     }
                     body.innerHTML = html;
                 } else if (tab === "stats") {
@@ -881,7 +900,7 @@
                     else if (!details.available) body.innerHTML = unavailable("İstatistiklere şu anda erişilemiyor.");
                     else body.innerHTML = (details.statistics.length
                         ? `<div class="d-card">${statsHtml(details.statistics)}</div>`
-                        : '<div class="d-card"><p class="d-note">Bu maç için istatistik verisi henüz yok.</p></div>') + `<p class="d-source">Kaynak: ${esc(details.source)}</p>`;
+                        : `<div class="d-card"><p class="d-note">${esc(details.message || 'Bu maç için istatistik henüz yayınlanmadı; otomatik yeniden denenecek.')}</p></div>`) + detailSourceHtml(details);
                 } else if (tab === "form") {
                     const form = detailState.form;
                     if (!form) body.innerHTML = '<div class="d-card"><p class="d-loading">Takım geçmişi yükleniyor…</p></div>';
@@ -900,16 +919,25 @@
 
             async function loadDetailData(kind) {
                 const state = detailState;
-                if (!state) return;
+                if (!state || document.hidden) return;
+                state.pending = state.pending || {};
+                if (state.pending[kind]) return;
+                state.pending[kind] = true;
                 try {
-                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind}`, { cache: "no-store" });
+                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const data = await response.json();
                     if (detailState !== state) return;
+                    if (!data.available) throw new Error(data.message || 'Veri alınamadı');
                     state[kind] = data;
-                } catch {
+                    state[kind].stale = false;
+                } catch (error) {
                     if (detailState !== state) return;
                     const failed = { available: false, message: "Veri şu anda alınamadı; birazdan tekrar deneyin." };
-                    state[kind] = failed;
+                    if (state[kind]?.available) state[kind] = { ...state[kind], stale: true };
+                    else state[kind] = failed;
+                } finally {
+                    state.pending[kind] = false;
                 }
                 renderDetailBody();
             }
@@ -930,9 +958,10 @@
                 detailTimer = window.setInterval(() => {
                     if (!detailState) return;
                     const current = findMatch(detailState.id) || detailState.match;
-                    if (current.is_live) loadDetailData("details");
+                    loadDetailData("details");
                     if (detailState.tab === "lineups") loadDetailData("lineups");
-                }, 30000);
+                    if (detailState.tab === "form" && !detailState.form?.available) loadDetailData("form");
+                }, 20000);
                 detailPanel.scrollTop = 0;
             }
 
@@ -982,6 +1011,12 @@
                 document.querySelector("[data-trend-next]").addEventListener("click", () => scroller.scrollBy({ left: scroller.clientWidth * 0.8 }));
             });
             document.addEventListener("keydown", (event) => { if (event.key === "Escape" && detailState) closeDetail(); });
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) return;
+                refreshLiveMatches();
+                if (detailState) { loadDetailData('details'); if (detailState.tab === 'lineups') loadDetailData('lineups'); }
+            });
+            window.addEventListener('online', () => { refreshLiveMatches(); if (detailState) loadDetailData('details'); });
 
             renderFavorites();
             if (groupsRoot) {

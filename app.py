@@ -21,6 +21,7 @@ from flask import Flask, jsonify, redirect, render_template, request
 from werkzeug.serving import make_server
 from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
+from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
@@ -890,8 +891,24 @@ def fetch_iddaa_basketball_matches():
     return matches
 
 
+@ttl_cache(15, stale_ttl=0)
+def fetch_mackolik_modern_matches(sport, day):
+    response = mackolik_get(MODERN_LIVE_URL, attempts=2,
+                           params={'sports[]': 'Basketball' if sport == 'basketball' else 'Soccer',
+                                   'matchDate': day.isoformat()},
+                           headers=mackolik_headers(), timeout=(3.05, 10))
+    response.raise_for_status()
+    return modern_daily_matches(response.json(), sport, day)
+
+
 def fetch_daily_matches(sport="football"):
     """Futbol: önce Mackolik, hata verirse Sofascore. Basketbol: Sofascore, hata verirse iddaa.com bülteni."""
+    try:
+        matches = fetch_mackolik_modern_matches(sport, today_tr())
+        remember_team_logos(sport, matches)
+        return matches
+    except (requests.RequestException, ValueError):
+        app.logger.warning('Maçkolik güncel liste alınamadı; yedek kaynak deneniyor (%s).', sport)
     if sport == "basketball":
         try:
             matches = fetch_sofascore_daily_matches("basketball")
@@ -1217,20 +1234,18 @@ def live_matches_api():
         app.logger.warning("Canlı Mackolik verisi çözümlenemedi.")
         return jsonify({"error": "Canlı maç verisi şu anda okunamıyor."}), 502
 
+    league_key = request.args.get('lig', '').strip()
+    search_text = fold_text(request.args.get('ara', ''))
+    spec = next((item for item in SPORT_MENU[sport]['leagues'] if item['key'] == league_key), None)
+    if spec:
+        matches = [m for m in matches if match_in_league(m, spec)]
+    elif search_text:
+        matches = [m for m in matches if search_text in fold_text(m['home']) or search_text in fold_text(m['away']) or search_text in fold_text(m['league_label'])]
     response = jsonify(
         {
             "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "matches": [
-                {
-                    "match_id": match["match_id"],
-                    "score": match["score"],
-                    "match_status": match["match_status"],
-                    "status_label": match["status_label"],
-                    "is_live": match["is_live"],
-                    "is_finished": match["is_finished"],
-                }
-                for match in matches
-            ],
+            "day": today_tr().strftime('%d.%m.%Y'),
+            "matches": matches,
         }
     )
     response.headers["Cache-Control"] = "no-store"
@@ -1341,7 +1356,7 @@ def fetch_mackolik_team_matches(slug, requested_name):
     return team_matches
 
 
-@lru_cache(maxsize=512)
+@ttl_cache(20, stale_ttl=0)
 def fetch_match_statistics(stats_url):
     response = mackolik_get(
         stats_url,
@@ -1393,7 +1408,7 @@ def match_statistics_api():
         return jsonify({"error": "Mackolik maç istatistiklerine şu anda erişilemiyor."}), 502
 
     response = jsonify({"statistics": statistics})
-    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -2584,7 +2599,7 @@ SPORT_MENU = {
             {"key": "euroleague", "label": "EuroLeague", "logo_id": 138, "names": ["euroleague", "euro league", "avrupa ligi"], "exclude": ["women", "kadin", "eurocup"]},
             {"key": "eurocup", "label": "EuroCup", "names": ["eurocup", "euro cup"], "exclude": ["women", "kadin"]},
             {"key": "bsl", "label": "Basketbol Süper Ligi", "names": ["basketbol super ligi", "bsl", "super lig"], "countries": ["turkiye", "turkey"], "exclude": ["women", "kadin", "kupa", "cup"]},
-            {"key": "acb", "label": "Liga ACB", "names": ["liga acb", "acb"], "exclude": ["women", "kadin"]},
+            {"key": "acb", "label": "Liga ACB", "names": ["liga acb", "acb", "acb ligi"], "exclude": ["women", "kadin"]},
         ],
         "teams": [
             {"label": "Anadolu Efes", "aliases": ["anadolu-efes", "efes"]},
@@ -2921,7 +2936,7 @@ def normalize_sofascore_statistics(payload):
     return groups
 
 
-@ttl_cache(20, stale_ttl=600)
+@ttl_cache(20, stale_ttl=0)
 def fetch_sofascore_event_details(event_id):
     info, incidents, statistics, failures = {}, [], [], 0
     try:
@@ -2947,6 +2962,38 @@ def fetch_sofascore_event_details(event_id):
     return {"info": info, "incidents": incidents, "statistics": statistics}
 
 
+@ttl_cache(20, stale_ttl=0)
+def fetch_mackolik_details(sport, match_id, url):
+    parsed = urlparse(url)
+    prefix = '/basketbol' if sport == 'basketball' else ''
+    if parsed.scheme != 'https' or parsed.netloc != 'www.mackolik.com' or not re.fullmatch(
+            re.escape(prefix) + r'/mac/[^/]+/' + re.escape(match_id), parsed.path):
+        raise ValueError('Geçersiz Maçkolik maç adresi.')
+    stats_url = url.rsplit('/', 1)[0] + '/istatistik/' + match_id
+    def load(address):
+        response = mackolik_get(address, attempts=1, headers=mackolik_headers(), timeout=(3.05, 10))
+        response.raise_for_status()
+        return response.text
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(load, address) for address in (url, stats_url)]
+        pages = []
+        for future in futures:
+            try:
+                pages.append(future.result())
+            except requests.RequestException:
+                pages.append(None)
+    if not any(pages):
+        raise ValueError('Maçkolik maç sayfaları alınamadı.')
+    incidents, events_available = parse_incidents(pages[0] or '') if sport == 'football' else ([], False)
+    statistics = parse_statistics(pages[1] or pages[0] or '', sport)
+    if not statistics and pages[0]:
+        statistics = parse_statistics(pages[0], sport)
+    return {'info': {}, 'incidents': incidents, 'statistics': statistics,
+            'events_available': events_available, 'statistics_available': bool(statistics),
+            'source': 'Maçkolik', 'updated_at': datetime.now(timezone.utc).isoformat(),
+            'message': '' if statistics else 'Kaynak bu maç için henüz istatistik yayınlamadı; otomatik yeniden denenecek.'}
+
+
 @app.route("/api/match/<sport>/<path:match_id>/details")
 def match_details_api(sport, match_id):
     if sport not in SPORT_TYPES:
@@ -2957,13 +3004,24 @@ def match_details_api(sport, match_id):
         return jsonify({"available": False, "message": "Maç verisine şu anda erişilemiyor."}), 200
     if match is None:
         return jsonify({"available": False, "message": "Bu maç artık listede değil."}), 200
+    details = None
+    if match.get('mackolik_url'):
+        try:
+            details = fetch_mackolik_details(sport, str(match_id), match['mackolik_url'])
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            app.logger.warning('Maçkolik ayrıntıları alınamadı: %s', match_id)
+    if details is not None:
+        response = jsonify({'available': True, **details})
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     try:
         event = find_sofascore_event(match, sport)
         details = fetch_sofascore_event_details(event["id"])
     except (requests.RequestException, ValueError) as error:
         app.logger.warning("Maç ayrıntıları alınamadı (%s - %s): %s", match["home"], match["away"], error)
         return jsonify({"available": False, "source": "Sofascore", "message": "Maç istatistiklerine şu anda erişilemiyor."}), 200
-    response = jsonify({"available": True, "source": "Sofascore", **details})
+    response = jsonify({"available": True, "source": "Sofascore", **details,
+                        "updated_at": datetime.now(timezone.utc).isoformat()})
     response.headers["Cache-Control"] = "no-store"
     return response
 
