@@ -1,3 +1,6 @@
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/goalcheck-icon.svg', v='20261115') }}">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/goalcheck-icon.png', v='20261115') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/goalcheck-icon.png', v='20261115') }}">
 <style>
     :root {
         color-scheme: dark;
@@ -63,6 +66,9 @@
         text-decoration: none;
     }
     .brand svg { width: 26px; height: 26px; flex: none; }
+    .brand { flex-shrink: 0; }
+    .brand-wordmark { display:block; width:196px; height:34px; object-fit:contain; }
+    @media (max-width: 560px) { .brand-wordmark { width:144px; height:25px; } }
     .main-nav { display: flex; gap: 8px; margin-left: 18px; }
     .nav-pill {
         padding: 9px 16px;

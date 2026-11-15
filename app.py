@@ -23,7 +23,8 @@ from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"))
+app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
+            static_folder=str(RESOURCE_DIR / "static"))
 
 
 @app.after_request
