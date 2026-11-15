@@ -344,10 +344,18 @@ def iddaa_event_matches_fixture(event, fixture):
     try:
         day, month, year = map(int, fixture["date"].split("."))
         fixture_date = date(year, month, day)
-        event_date = datetime.fromtimestamp(int(event["d"])).date()
+        event_start = datetime.fromtimestamp(int(event["d"]), TR_TZ)
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return False
-    return event_date == fixture_date
+
+    # Sunucu saat diliminden bağımsız: Türkiye saatiyle karşılaştır; saat biliniyorsa 6 saatlik pencere kullan.
+    time_match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(fixture.get("time") or "").strip())
+    if time_match:
+        fixture_start = datetime(
+            year, month, day, int(time_match.group(1)), int(time_match.group(2)), tzinfo=TR_TZ
+        )
+        return abs(event_start - fixture_start) <= timedelta(hours=6)
+    return abs((event_start.date() - fixture_date).days) <= 1
 
 
 def has_open_iddaa_option(markets):
@@ -378,8 +386,9 @@ def normalize_iddaa_match_markets(events, event_ids, fixtures, market_config):
             for event in events
             if iddaa_event_matches_fixture(event, fixture)
         ]
-        if len(candidates) == 1:
-            fixture["iddaa_event_id"] = str(candidates[0]["i"])
+        if candidates:
+            best_event = max(candidates, key=lambda event: len(event.get("m") or []))
+            fixture["iddaa_event_id"] = str(best_event["i"])
             requested_ids.add(fixture["iddaa_event_id"])
 
     if not requested_ids:
@@ -2071,6 +2080,7 @@ def iddaa_bot_chat():
 @app.route("/iddaa-bot", methods=["GET", "POST"])
 def iddaa_bot():
     matches = []
+    hidden_matches = []
     page_error = None
     prediction = None
     selected_match_id = request.form.get("match_id", "")
@@ -2079,16 +2089,23 @@ def iddaa_bot():
         daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
         if odds_error is not None:
             raise odds_error
-        daily_matches = [
-            match
-            for match in daily_matches
-            if match["match_status"] == "upcoming"
-        ]
-        matches = [
-            match
-            for match in daily_matches
-            if has_open_iddaa_option(iddaa_markets.get(match["iddaa_event_id"], []))
-        ]
+        matches = []
+        for match in daily_matches:
+            event_markets = iddaa_markets.get(match["iddaa_event_id"], [])
+            if match["match_status"] == "live":
+                reason = "Maç başladı; bot yalnızca başlamamış maçları analiz eder."
+            elif match["match_status"] == "finished":
+                reason = "Maç oynandı."
+            elif match["match_status"] == "postponed":
+                reason = "Maç ertelendi."
+            elif not match.get("iddaa_event_id"):
+                reason = "iddaa.com bülteninde bu maçla eşleşen karşılaşma bulunamadı."
+            elif not has_open_iddaa_option(event_markets):
+                reason = "iddaa.com’da bu maç için açık oran yok (kapalı olabilir)."
+            else:
+                matches.append(match)
+                continue
+            hidden_matches.append({**match, "hidden_reason": reason})
     except requests.RequestException as error:
         app.logger.warning("İddaa botu için Mackolik/iddaa maçları alınamadı: %s", error)
         page_error = "Mackolik veya iddaa.com maç bilgilerine şu anda erişilemiyor."
@@ -2131,6 +2148,7 @@ def iddaa_bot():
     return render_template(
         "iddaa_bot.html",
         matches=matches,
+        hidden_matches=hidden_matches,
         page_error=page_error,
         prediction=prediction,
         markets=markets,
