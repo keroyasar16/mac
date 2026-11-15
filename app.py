@@ -162,15 +162,16 @@ def _retry_delay(attempt, response=None):
     return delay
 
 
-def mackolik_get(url, **kwargs):
+def mackolik_get(url, attempts=None, **kwargs):
     """GET isteği: geçici hatalarda (429/5xx/zaman aşımı) artan beklemeyle tekrar dener.
 
     Tüm denemeler başarısız olursa son yanıtı döndürür (çağıran raise_for_status çağırır)
     veya bağlantı hatasını yükseltir.
     """
     kwargs.setdefault("proxies", outbound_proxies())
+    max_attempts = attempts or MACKOLIK_REQUEST_ATTEMPTS
     last_error = None
-    for attempt in range(MACKOLIK_REQUEST_ATTEMPTS):
+    for attempt in range(max_attempts):
         response = None
         try:
             response = requests.get(url, **kwargs)
@@ -184,13 +185,13 @@ def mackolik_get(url, **kwargs):
                 response.status_code,
                 url,
                 attempt + 1,
-                MACKOLIK_REQUEST_ATTEMPTS,
+                max_attempts,
                 (response.text or "").replace("\n", " "),
             )
-            if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
+            if attempt + 1 == max_attempts:
                 return response
 
-        if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
+        if attempt + 1 == max_attempts:
             break
         time.sleep(_retry_delay(attempt, response))
 
@@ -426,11 +427,10 @@ def fetch_daily_matches_and_markets():
     return matches, markets, None
 
 
-@ttl_cache(15, stale_ttl=300)
-def fetch_mackolik_live_and_upcoming_matches():
+def _mackolik_livedata(day):
     response = mackolik_get(
         MACKOLIK_LIVE_SCORES_URL,
-        params={"date": today_tr().strftime("%d/%m/%Y")},
+        params={"date": day.strftime("%d/%m/%Y")},
         headers={
             **mackolik_headers(),
             "Referer": "https://arsiv.mackolik.com/Canli-Sonuclar",
@@ -474,6 +474,8 @@ def fetch_mackolik_live_and_upcoming_matches():
         matches.append(
             {
                 "match_id": str(item[0]),
+                "home_id": item[1] if isinstance(item[1], int) else None,
+                "away_id": item[3] if isinstance(item[3], int) else None,
                 "iddaa_event_id": str(item[14] or ""),
                 "home": str(item[2]),
                 "away": str(item[4]),
@@ -504,6 +506,59 @@ def fetch_mackolik_live_and_upcoming_matches():
     return matches
 
 
+@ttl_cache(15, stale_ttl=300)
+def fetch_mackolik_live_and_upcoming_matches():
+    return _mackolik_livedata(today_tr())
+
+
+@ttl_cache(12 * 3600, stale_ttl=7 * 24 * 3600)
+def fetch_mackolik_past_day(day):
+    return _mackolik_livedata(day)
+
+
+def fetch_mackolik_livedata_history(team_id, requested_name, days=100):
+    """Arama sayfası çalışmazken: canlı skor servisinin geçmiş günlerinden takımın biten maçlarını toplar."""
+    today = today_tr()
+    day_list = [today - timedelta(days=offset) for offset in range(1, days + 1)]
+    failures = 0
+
+    def load(day):
+        nonlocal failures
+        try:
+            return fetch_mackolik_past_day(day)
+        except (requests.RequestException, ValueError):
+            failures += 1
+            return []
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        daily = list(executor.map(load, day_list))
+    if failures > days // 2:
+        raise ValueError("Mackolik geçmiş maç verileri alınamadı.")
+
+    history = {}
+    for day, matches in zip(day_list, daily):
+        for match in matches:
+            if not match["is_finished"] or team_id not in (match.get("home_id"), match.get("away_id")):
+                continue
+            if not SCORE_GOALS_PATTERN.match(match["score"] or ""):
+                continue
+            history.setdefault(day, []).append(
+                {
+                    "match_id": match["match_id"],
+                    "date": day,
+                    "url": "",
+                    "statistics_url": "",
+                    "home": match["home"],
+                    "away": match["away"],
+                    "score": match["score"],
+                    "played": True,
+                }
+            )
+    if not history:
+        raise ValueError(f"Mackolik'te “{requested_name}” için son {days} günde oynanmış maç bulunamadı.")
+    return history
+
+
 # ----------------------------------------------------------------------------
 # Sofascore (Mackolik hata verirse yedek kaynak)
 # ----------------------------------------------------------------------------
@@ -519,12 +574,17 @@ def sofascore_headers():
 
 
 def sofascore_json(path, **params):
-    response = mackolik_get(
-        f"{SOFASCORE_API_URL}{path}",
-        params=params or None,
-        headers=sofascore_headers(),
-        timeout=15,
-    )
+    response = None
+    for base in (SOFASCORE_API_URL, "https://www.sofascore.com/api/v1"):
+        response = mackolik_get(
+            f"{base}{path}",
+            attempts=2,
+            params=params or None,
+            headers=sofascore_headers(),
+            timeout=15,
+        )
+        if response.status_code not in (403, 404):
+            break
     response.raise_for_status()
     try:
         payload = response.json()
@@ -871,6 +931,7 @@ def fetch_mackolik_team_matches(slug, requested_name):
         MACKOLIK_SEARCH_URL,
         params={"keywords": requested_name},
         headers=mackolik_headers(),
+        attempts=2,
         timeout=20,
     )
     search_response.raise_for_status()
@@ -894,6 +955,7 @@ def fetch_mackolik_team_matches(slug, requested_name):
     team_response = mackolik_get(
         team_link,
         headers=mackolik_headers(),
+        attempts=2,
         timeout=20,
     )
     team_response.raise_for_status()
@@ -1535,21 +1597,24 @@ def recommend_iddaa_bet(
     }
 
 
-def fetch_team_history(slug, requested_name):
-    """Önce Mackolik; hata verirse Sofascore."""
+def fetch_team_history(slug, requested_name, team_id=None):
+    """Sıra: Mackolik arama → Mackolik canlı skor geçmişi → Sofascore."""
     try:
         return fetch_mackolik_team_matches(slug, requested_name)
     except (requests.RequestException, ValueError) as mackolik_error:
-        app.logger.warning(
-            "Mackolik takım geçmişi alınamadı (%s): %s. Sofascore deneniyor.",
-            requested_name,
-            mackolik_error,
-        )
+        app.logger.warning("Mackolik takım geçmişi alınamadı (%s): %s", requested_name, mackolik_error)
+
+    if team_id is not None:
         try:
-            return fetch_sofascore_team_history(slug, requested_name)
-        except (requests.RequestException, ValueError) as sofascore_error:
-            app.logger.warning("Sofascore takım geçmişi de alınamadı (%s): %s", requested_name, sofascore_error)
-            raise mackolik_error
+            return fetch_mackolik_livedata_history(team_id, requested_name)
+        except (requests.RequestException, ValueError) as livedata_error:
+            app.logger.warning("Mackolik geçmiş günlerden de alınamadı (%s): %s", requested_name, livedata_error)
+
+    try:
+        return fetch_sofascore_team_history(slug, requested_name)
+    except (requests.RequestException, ValueError) as sofascore_error:
+        app.logger.warning("Sofascore takım geçmişi de alınamadı (%s): %s", requested_name, sofascore_error)
+        raise sofascore_error
 
 
 def analyze_mackolik_fixture(match):
@@ -1567,8 +1632,8 @@ def analyze_mackolik_fixture(match):
     if home_slug == away_slug:
         raise ValueError("Aynı takım eşleşmesi için analiz oluşturulamıyor.")
 
-    home_history = fetch_team_history(home_slug, match["home"])
-    away_history = fetch_team_history(away_slug, match["away"])
+    home_history = fetch_team_history(home_slug, match["home"], match.get("home_id"))
+    away_history = fetch_team_history(away_slug, match["away"], match.get("away_id"))
     markets_by_id = fetch_iddaa_match_markets([match["iddaa_event_id"]])
     markets = markets_by_id.get(match["iddaa_event_id"], [])
     if not markets:
