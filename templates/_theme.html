@@ -1,0 +1,230 @@
+<style>
+    :root {
+        color-scheme: dark;
+        --bg: #121212;
+        --bg-deep: #0a0a0a;
+        --card: #1c1c1e;
+        --card-2: #262629;
+        --card-3: #303034;
+        --line: #2c2c30;
+        --text: #f4f4f5;
+        --muted: #9a9aa3;
+        --faint: #6e6e78;
+        --accent: #6b7cff;
+        --accent-soft: rgba(107, 124, 255, .16);
+        --live: #ff4d5a;
+        --live-soft: rgba(255, 77, 90, .14);
+        --win: #2fd07a;
+        --draw: #f0b429;
+        --loss: #ff5a64;
+        --radius: 18px;
+        --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 14px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    img { max-width: 100%; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* ---------- üst çubuk ---------- */
+    .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: var(--bg-deep);
+        border-bottom: 1px solid var(--line);
+    }
+    .site-header-inner {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 12px 20px;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+    }
+    .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 23px;
+        font-weight: 800;
+        letter-spacing: -.02em;
+        text-decoration: none;
+    }
+    .brand svg { width: 26px; height: 26px; flex: none; }
+    .main-nav { display: flex; gap: 8px; margin-left: 18px; }
+    .nav-pill {
+        padding: 9px 16px;
+        border-radius: 8px;
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: .02em;
+        text-transform: uppercase;
+        text-decoration: none;
+        color: var(--text);
+    }
+    .nav-pill:hover { background: var(--card-2); }
+    .nav-pill.active { background: #fff; color: #111; }
+    .search {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: min(320px, 38vw);
+        padding: 0 14px;
+        height: 40px;
+        border-radius: 999px;
+        background: var(--card-2);
+        border: 1px solid transparent;
+    }
+    .search:focus-within { border-color: var(--accent); }
+    .search svg { width: 17px; height: 17px; color: var(--muted); flex: none; }
+    .search input {
+        flex: 1;
+        min-width: 0;
+        background: none;
+        border: 0;
+        outline: 0;
+        font-size: 14px;
+    }
+    .search input::placeholder { color: var(--muted); }
+
+    /* ---------- düzen ---------- */
+    .page { max-width: 1240px; margin: 0 auto; padding: 20px; }
+    .page-title { margin: 6px 0 4px; font-size: 24px; letter-spacing: -.02em; }
+    .page-sub { margin: 0 0 18px; color: var(--muted); }
+    .card {
+        background: var(--card);
+        border-radius: var(--radius);
+        border: 1px solid var(--line);
+        overflow: hidden;
+    }
+    .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--line);
+    }
+    .card-head h2, .card-head h3 { margin: 0; font-size: 15px; }
+    .card-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+    .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: var(--card-3);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+    }
+    .chip.accent { background: var(--accent-soft); color: #9aa5ff; }
+    .chip.live { background: var(--live-soft); color: var(--live); }
+
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 0 20px;
+        height: 40px;
+        border: 0;
+        border-radius: 999px;
+        background: #fff;
+        color: #111;
+        font-weight: 700;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+    .btn:hover { background: #e6e6e6; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .btn.accent { background: var(--accent); color: #fff; }
+    .btn.accent:hover { background: #5868ee; }
+
+    .field label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .field input, .field select {
+        width: 100%;
+        height: 42px;
+        padding: 0 14px;
+        border-radius: 12px;
+        background: var(--card-2);
+        border: 1px solid var(--line);
+        outline: 0;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .field select option { background: var(--card-2); }
+
+    .message {
+        margin: 0 0 16px;
+        padding: 14px 18px;
+        border-radius: 14px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        color: var(--muted);
+    }
+    .message.error {
+        background: var(--live-soft);
+        border-color: rgba(255, 77, 90, .35);
+        color: #ffb3b9;
+    }
+    .footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 22px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        color: var(--faint);
+        font-size: 12.5px;
+    }
+    .footer a { color: #9aa5ff; text-decoration: none; }
+
+    .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        background: var(--card-3);
+        color: var(--muted);
+    }
+    .badge.win { background: rgba(47, 208, 122, .15); color: var(--win); }
+    .badge.draw { background: rgba(240, 180, 41, .15); color: var(--draw); }
+    .badge.loss { background: var(--live-soft); color: var(--loss); }
+
+    .team-logo {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+        flex: none;
+    }
+    .logo-fallback {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--card-3);
+    }
+
+    @media (max-width: 760px) {
+        .site-header-inner { padding: 10px 14px; gap: 10px; flex-wrap: wrap; }
+        .main-nav { margin-left: 0; order: 3; width: 100%; }
+        .search { width: auto; flex: 1; }
+        .brand { font-size: 20px; }
+        .page { padding: 14px; }
+    }
+</style>

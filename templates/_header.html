@@ -1,0 +1,27 @@
+<header class="site-header">
+    <div class="site-header-inner">
+        <a class="brand" href="/" aria-label="Maç Çek ana sayfa">
+            <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="6" fill="#fff"/><path d="M6 17.5 11 9l4 6 5-8" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Maç Çek</span>
+        </a>
+        <nav class="main-nav" aria-label="Sayfalar">
+            <a class="nav-pill {{ 'active' if active_page == 'matches' else '' }}" href="/">Maçlar</a>
+            <a class="nav-pill {{ 'active' if active_page == 'bot' else '' }}" href="/iddaa-bot">İddaa Botu</a>
+        </nav>
+        <form class="search" method="get" action="/" role="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input name="team" type="search" placeholder="Takım ara (fikstür)…" maxlength="80" required aria-label="Takım ara" value="{{ search_value or '' }}">
+        </form>
+    </div>
+</header>
+<script>
+    /* Yüklenemeyen takım arması yerine boş daire göster */
+    document.addEventListener("error", (event) => {
+        const img = event.target;
+        if (img && img.tagName === "IMG" && img.classList.contains("team-logo")) {
+            const fallback = document.createElement("span");
+            fallback.className = "logo-fallback";
+            img.replaceWith(fallback);
+        }
+    }, true);
+</script>

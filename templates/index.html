@@ -3,1861 +3,250 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#080d18">
+    <meta name="theme-color" content="#0a0a0a">
     <title>{{ team_name }} | Fikstür ve Maç Sonuçları</title>
+    {% include '_theme.html' %}
     <style>
-        :root {
-            font-family: Inter, "Segoe UI", Arial, sans-serif;
-            color-scheme: dark;
-            color: #e8edf7;
-            background: #080d18;
-            font-synthesis: none;
-            text-rendering: optimizeLegibility;
-            -webkit-font-smoothing: antialiased;
-            --navy: #07152e;
-            --navy-light: #10264b;
-            --yellow: #ffd52a;
-            --muted: #9aa8bd;
-            --surface: #111827;
-            --surface-raised: #172235;
-            --surface-inset: #0c1422;
-            --border: #29364a;
-            --text: #e8edf7;
-            --text-muted: #9aa8bd;
-        }
-
-        * {
-            box-sizing: border-box;
-        }
-
-        body {
-            min-width: 320px;
-            margin: 0;
-            background:
-                radial-gradient(ellipse at 50% -20%, #17243a 0, transparent 55%),
-                #080d18;
-        }
-
-        .next-match {
-            position: relative;
-            overflow: hidden;
-            border-bottom: 3px solid var(--yellow);
-            background:
-                linear-gradient(110deg, #10264b, #07152e 68%),
-                repeating-linear-gradient(45deg, transparent 0 34px, rgb(255 255 255 / 3%) 34px 68px);
-            color: #fff;
-        }
-
-        .next-match-inner {
-            display: flex;
-            width: min(1120px, 100%);
-            min-height: 122px;
-            align-items: center;
-            justify-content: space-between;
-            gap: 24px;
-            margin: 0 auto;
-            padding: 20px 24px;
-        }
-
-        .next-match-heading {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            flex: 0 0 auto;
-        }
-
-        .next-match-label {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            color: var(--yellow);
-            font-size: 0.72rem;
-            font-weight: 900;
-            letter-spacing: 0.12em;
-            text-transform: uppercase;
-        }
-
-        .live-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--yellow);
-            box-shadow: 0 0 12px rgb(255 213 42 / 70%);
-        }
-
-        .next-match-meta {
-            color: #bac8dc;
-            font-size: 0.79rem;
-            font-weight: 650;
-        }
-
-        .next-match-fixture {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: clamp(14px, 4vw, 42px);
-            flex: 1 1 auto;
-            min-width: 0;
-        }
-
-        .next-match-team {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 7px;
-            color: #fff;
-            font-size: clamp(1rem, 2.4vw, 1.36rem);
-            font-weight: 850;
-            text-align: center;
-        }
-
-        .next-match-team img {
-            width: 42px;
-            height: 42px;
-            object-fit: contain;
-        }
-
-        .next-match-vs {
-            color: #8798b2;
-            font-size: 0.72rem;
-            font-weight: 900;
-            letter-spacing: 0.1em;
-        }
-
-        .next-match-time {
-            display: flex;
-            flex: 0 0 auto;
-            flex-direction: column;
-            align-items: center;
-            gap: 3px;
-            min-width: 76px;
-            padding: 9px 13px;
-            border: 1px solid rgb(255 213 42 / 42%);
-            border-radius: 8px;
-            background: rgb(255 213 42 / 9%);
-        }
-
-        .next-match-time strong {
-            color: var(--yellow);
-            font-size: 1.35rem;
-            font-weight: 950;
-            line-height: 1;
-        }
-
-        .next-match-time span {
-            color: #d3deef;
-            font-size: 0.65rem;
-            font-weight: 800;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-        }
-
-        .next-match-link {
-            flex: 0 0 auto;
-            padding: 10px 13px;
-            border-radius: 6px;
-            background: var(--yellow);
-            color: var(--navy);
-            font-size: 0.76rem;
-            font-weight: 900;
-            text-decoration: none;
-            transition: background-color 140ms ease, transform 140ms ease;
-        }
-
-        .next-match-link:hover {
-            transform: translateY(-1px);
-            background: #ffe478;
-        }
-
-        .hero {
-            position: relative;
-            overflow: hidden;
-            padding: 38px 24px 82px;
-            color: #fff;
-            background:
-                linear-gradient(115deg, rgb(7 21 46 / 98%), rgb(13 39 77 / 94%)),
-                repeating-linear-gradient(45deg, transparent 0 34px, rgb(255 255 255 / 3%) 34px 68px);
-        }
-
-        .hero::after {
-            position: absolute;
-            right: -100px;
-            bottom: -240px;
-            width: 580px;
-            height: 440px;
-            border: 1px solid rgb(255 213 42 / 14%);
-            border-radius: 50%;
-            box-shadow: 0 0 0 36px rgb(255 213 42 / 4%), 0 0 0 72px rgb(255 213 42 / 3%);
-            content: "";
-            pointer-events: none;
-        }
-
-        .hero-inner,
-        main {
-            width: min(1120px, 100%);
-            margin: 0 auto;
-        }
-
-        .topline {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            color: #d3deef;
-            font-size: 0.75rem;
-            font-weight: 800;
-            letter-spacing: 0.16em;
-            text-transform: uppercase;
-        }
-
-        .topline-mark {
-            width: 26px;
-            height: 4px;
-            border-radius: 4px;
-            background: var(--yellow);
-        }
-
-        .topline-link {
-            margin-left: auto;
-            padding: 8px 11px;
-            border: 1px solid rgb(255 213 42 / 45%);
-            border-radius: 6px;
-            color: var(--yellow);
-            letter-spacing: 0.02em;
-            text-decoration: none;
-            white-space: nowrap;
-        }
-
-        .topline-link:hover {
-            background: rgb(255 213 42 / 10%);
-        }
-
-        .hero-content {
-            display: flex;
-            align-items: center;
-            gap: 22px;
-            margin-top: 40px;
-        }
-
+        .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+        .team-hero { display: flex; align-items: center; gap: 18px; padding: 20px; margin-bottom: 16px; flex-wrap: wrap; }
         .club-mark {
-            display: grid;
-            flex: 0 0 76px;
-            width: 76px;
-            height: 76px;
-            place-items: center;
-            border: 2px solid rgb(255 213 42 / 78%);
-            border-radius: 50%;
-            background: linear-gradient(145deg, #123f80 0 48%, #fff 49% 60%, #e72b3d 61% 68%, #123f80 69%);
-            box-shadow: 0 8px 26px rgb(0 0 0 / 25%);
-            color: var(--yellow);
-            font-size: 1.65rem;
-            font-weight: 950;
-            font-style: italic;
-            text-shadow: 0 2px 6px #07152e;
-        }
-
-        .club-mark.has-logo {
-            border-color: rgb(255 255 255 / 24%);
-            background: #fff;
-            text-shadow: none;
-        }
-
-        .club-mark img {
-            width: 100%;
-            height: 100%;
-            padding: 8px;
-            object-fit: contain;
-        }
-
-        h1 {
-            margin: 0;
-            font-size: clamp(2rem, 5vw, 3.25rem);
-            font-weight: 900;
-            letter-spacing: -0.045em;
-            line-height: 1.05;
-        }
-
-        .hero-copy p {
-            margin: 10px 0 0;
-            color: #c1cde0;
-            font-size: 0.96rem;
-        }
-
-        .team-picker {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            max-width: 560px;
-            margin-top: 20px;
-        }
-
-        .team-picker label {
-            flex: 1 1 100%;
-            color: #d3deef;
-            font-size: 0.74rem;
-            font-weight: 800;
-            letter-spacing: 0.06em;
-        }
-
-        .team-picker-hint {
-            flex: 1 1 100%;
-            margin: -4px 0 0;
-            color: #b6c4d8;
-            font-size: 0.73rem;
-        }
-
-        .team-picker input {
-            min-width: 0;
-            flex: 1 1 240px;
-            padding: 11px 13px;
-            border: 1px solid rgb(255 255 255 / 24%);
-            border-radius: 6px;
-            outline: none;
-            background: rgb(255 255 255 / 10%);
-            color: #fff;
-            font: inherit;
-        }
-
-        .team-picker input::placeholder {
-            color: #b6c4d8;
-        }
-
-        .team-picker input:focus {
-            border-color: var(--yellow);
-            box-shadow: 0 0 0 3px rgb(255 213 42 / 15%);
-        }
-
-        .team-picker button {
-            padding: 11px 15px;
-            border: 0;
-            border-radius: 6px;
-            background: var(--yellow);
-            color: var(--navy);
-            font: inherit;
-            font-size: 0.82rem;
-            font-weight: 900;
-            cursor: pointer;
-        }
-
-        .team-picker button:hover {
-            background: #ffe478;
-        }
-
-        .season {
-            display: inline-flex;
-            margin-top: 18px;
-            padding: 7px 11px;
-            border: 1px solid rgb(255 255 255 / 17%);
-            border-radius: 5px;
-            background: rgb(255 255 255 / 7%);
-            color: #f4f6fb;
-            font-size: 0.75rem;
-            font-weight: 800;
-            letter-spacing: 0.08em;
-        }
-
-        main {
-            position: relative;
-            margin-top: -48px;
-            padding: 0 24px 42px;
-        }
-
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 14px;
-            margin-bottom: 24px;
-        }
-
-        .stat-card {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-            min-height: 94px;
-            padding: 17px 20px;
-            border: 1px solid #e4e9f1;
-            border-radius: 10px;
-            background: #fff;
-            box-shadow: 0 9px 28px rgb(12 30 60 / 8%);
-        }
-
-        .stat-icon {
-            display: grid;
-            width: 42px;
-            height: 42px;
-            flex: 0 0 42px;
-            place-items: center;
-            border-radius: 9px;
-            background: #f3f6fb;
-            color: var(--navy-light);
-            font-size: 1.15rem;
-            font-weight: 900;
-        }
-
-        .stat-card.wins .stat-icon {
-            background: #e8f7ef;
-            color: #16834a;
-        }
-
-        .stat-card.draws .stat-icon {
-            background: #fff6db;
-            color: #aa7a00;
-        }
-
-        .stat-card.losses .stat-icon {
-            background: #ffeded;
-            color: #c23e43;
-        }
-
-        .stat-value {
-            display: block;
-            color: var(--navy);
-            font-size: 1.55rem;
-            font-weight: 900;
-            line-height: 1;
-        }
-
-        .stat-label {
-            display: block;
-            margin-top: 6px;
-            color: var(--muted);
-            font-size: 0.76rem;
-            font-weight: 750;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-        }
-
-        .prediction-panel {
-            overflow: hidden;
-            margin-bottom: 24px;
-            border: 1px solid #e1e6ee;
-            border-radius: 12px;
-            background: #fff;
-            box-shadow: 0 12px 34px rgb(12 30 60 / 7%);
-        }
-
-        .prediction-intro {
-            margin: 8px 0 0;
-            color: #748198;
-            font-size: 0.8rem;
-            line-height: 1.5;
-        }
-
-        .comparison-form {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-            align-items: end;
-            gap: 12px;
-            padding: 20px 24px;
-        }
-
-        .comparison-field {
-            display: grid;
-            gap: 7px;
-        }
-
-        .comparison-field label {
-            color: #53617a;
-            font-size: 0.75rem;
-            font-weight: 850;
-        }
-
-        .comparison-field input {
-            width: 100%;
-            min-width: 0;
-            padding: 11px 12px;
-            border: 1px solid #dce3ed;
-            border-radius: 6px;
-            outline: none;
-            background: #fbfcfe;
-            color: #17243b;
-            font: inherit;
-        }
-
-        .comparison-field input:focus {
-            border-color: #31558d;
-            box-shadow: 0 0 0 3px rgb(49 85 141 / 12%);
-        }
-
-        .comparison-vs {
-            padding-bottom: 11px;
-            color: #8793a7;
-            font-size: 0.72rem;
-            font-weight: 900;
-        }
-
-        .comparison-submit {
-            min-height: 42px;
-            padding: 0 16px;
-            border: 0;
-            border-radius: 6px;
-            background: var(--yellow);
-            color: var(--navy);
-            font: inherit;
-            font-size: 0.8rem;
-            font-weight: 900;
-            cursor: pointer;
-        }
-
-        .comparison-submit:hover {
-            background: #ffe478;
-        }
-
-        .prediction-error {
-            margin: 0 24px 18px;
-            color: #a23b3b;
-            font-size: 0.83rem;
-        }
-
-        .prediction-result {
-            margin: 0 24px 22px;
-            padding: 18px;
-            border: 1px solid #e5eaf2;
-            border-radius: 9px;
-            background: linear-gradient(135deg, #f8faff, #fff);
-        }
-
-        .prediction-result-title {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            margin: 0 0 16px;
-            color: var(--navy);
-            font-size: 0.92rem;
-            font-weight: 900;
-        }
-
-        .prediction-score {
-            padding: 6px 10px;
-            border-radius: 6px;
-            background: #fff2bd;
-            color: #684f00;
-            font-size: 1rem;
-            font-weight: 950;
-        }
-
-        .prediction-highlights {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 10px;
-        }
-
-        .prediction-highlight {
-            padding: 12px;
-            border-radius: 7px;
-            background: #fff;
-            text-align: center;
-        }
-
-        .prediction-highlight strong {
-            display: block;
-            color: var(--navy);
-            font-size: 1rem;
-            font-weight: 900;
-        }
-
-        .prediction-highlight span {
-            display: block;
-            margin-top: 5px;
-            color: #748198;
-            font-size: 0.7rem;
-            font-weight: 750;
-        }
-
-        .probability-title {
-            margin: 17px 0 10px;
-            color: #53617a;
-            font-size: 0.73rem;
-            font-weight: 850;
-        }
-
-        .probability-list {
-            display: grid;
-            gap: 9px;
-        }
-
-        .probability-row {
-            display: grid;
-            grid-template-columns: minmax(88px, 1fr) 3fr 38px;
-            align-items: center;
-            gap: 10px;
-            color: #53617a;
-            font-size: 0.73rem;
-            font-weight: 750;
-        }
-
-        .probability-track {
-            height: 7px;
-            overflow: hidden;
-            border-radius: 8px;
-            background: #e9edf3;
-        }
-
-        .probability-fill {
-            height: 100%;
-            border-radius: inherit;
-            background: #31558d;
-        }
-
-        .probability-fill.draw {
-            background: #d29d00;
-        }
-
-        .probability-fill.away {
-            background: #16834a;
-        }
-
-        .probability-value {
-            color: var(--navy);
-            text-align: right;
-        }
-
-        .prediction-note {
-            margin: 13px 0 0;
-            color: #78849a;
-            font-size: 0.7rem;
-            line-height: 1.5;
-        }
-
-        .results-panel {
-            overflow: hidden;
-            border: 1px solid #e1e6ee;
-            border-radius: 12px;
-            background: #fff;
-            box-shadow: 0 12px 34px rgb(12 30 60 / 7%);
-        }
-
-        .panel-heading {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding: 22px 24px;
-            border-bottom: 1px solid #e8ecf2;
-        }
-
-        .panel-heading h2 {
-            margin: 0;
-            color: var(--navy);
-            font-size: 1.13rem;
-            font-weight: 850;
-        }
-
-        .match-count {
-            padding: 7px 10px;
-            border-radius: 5px;
-            background: #fff7d6;
-            color: #775c00;
-            font-size: 0.75rem;
-            font-weight: 800;
-        }
-
-        .table-scroll {
-            overflow-x: auto;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            text-align: left;
-            white-space: nowrap;
-        }
-
-        thead {
-            background: #f7f9fc;
-        }
-
-        th {
-            padding: 12px 15px;
-            color: #738098;
-            font-size: 0.68rem;
-            font-weight: 850;
-            letter-spacing: 0.075em;
-            text-transform: uppercase;
-        }
-
-        td {
-            padding: 13px 15px;
-            border-top: 1px solid #edf0f4;
-            font-size: 0.84rem;
-        }
-
-        tbody tr {
-            transition: background-color 140ms ease;
-        }
-
-        tbody tr:hover {
-            background: #f8faff;
-        }
-
-        .date {
-            color: #53617a;
-            font-size: 0.78rem;
-            font-weight: 750;
-        }
-
-        .competition {
-            color: #54627a;
-            font-size: 0.78rem;
-        }
-
-        .team {
-            color: #17243b;
-            font-weight: 750;
-        }
-
-        .fixture-team {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .fixture-team img {
-            width: 25px;
-            height: 25px;
-            flex: 0 0 25px;
-            object-fit: contain;
-        }
-
-        .score {
-            min-width: 72px;
-            color: var(--navy);
-            font-size: 0.96rem;
-            font-weight: 950;
-            text-align: center;
-        }
-
-        .score span {
-            display: inline-block;
-            min-width: 51px;
-            padding: 6px 9px;
-            border-radius: 6px;
-            background: #edf2f8;
-        }
-
-        .badge {
-            display: inline-block;
-            min-width: 76px;
-            padding: 6px 9px;
-            border-radius: 20px;
-            font-size: 0.71rem;
-            font-weight: 850;
-            text-align: center;
-        }
-
-        .win {
-            background: #e6f6ed;
-            color: #137744;
-        }
-
-        .draw {
-            background: #fff4d2;
-            color: #8d6700;
-        }
-
-        .loss {
-            background: #fde9e9;
-            color: #ad3338;
-        }
-
-        .scheduled {
-            background: #eaf0fb;
-            color: #31558d;
-        }
-
-        .detail-link {
-            color: #28578f;
-            font-size: 0.78rem;
-            font-weight: 800;
-            text-decoration: none;
-        }
-
-        .detail-link:hover {
-            color: #aa7d00;
-            text-decoration: underline;
-        }
-
-        .match-statistics {
-            position: relative;
-            min-width: 115px;
-        }
-
-        .match-statistics summary {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 7px 9px;
-            border: 1px solid #dce5f1;
-            border-radius: 6px;
-            background: #f5f8fc;
-            color: #244675;
-            font-size: 0.73rem;
-            font-weight: 850;
-            cursor: pointer;
-            list-style: none;
-        }
-
-        .match-statistics summary::-webkit-details-marker {
-            display: none;
-        }
-
-        .match-statistics summary::after {
-            content: "+";
-            font-size: 1rem;
-            line-height: 0.8;
-        }
-
-        .match-statistics[open] summary::after {
-            content: "−";
-        }
-
-        .match-statistics-box {
-            position: absolute;
-            z-index: 2;
-            right: 12px;
-            width: min(390px, calc(100vw - 48px));
-            margin-top: 8px;
-            padding: 14px;
-            border: 1px solid #dce5f1;
-            border-radius: 9px;
-            background: #fff;
-            box-shadow: 0 12px 30px rgb(12 30 60 / 16%);
-            white-space: normal;
-        }
-
-        .match-statistics-heading {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            margin-bottom: 10px;
-            color: var(--navy);
-            font-size: 0.82rem;
-            font-weight: 900;
-        }
-
-        .match-statistics-teams {
-            display: flex;
-            justify-content: space-between;
-            gap: 10px;
-            margin-bottom: 8px;
-            color: #758198;
-            font-size: 0.69rem;
-            font-weight: 800;
-        }
-
-        .match-statistics-grid {
-            display: grid;
-            gap: 5px;
-        }
-
-        .match-statistics-item {
-            display: grid;
-            grid-template-columns: 38px minmax(0, 1fr) 38px;
-            align-items: center;
-            gap: 8px;
-            padding: 7px 8px;
-            border-radius: 5px;
-            background: #f5f7fa;
-        }
-
-        .match-statistics-value {
-            color: var(--navy);
-            font-size: 0.78rem;
-            font-weight: 900;
-        }
-
-        .match-statistics-value:last-child {
-            text-align: right;
-        }
-
-        .match-statistics-label {
-            color: #58667c;
-            font-size: 0.72rem;
-            text-align: center;
-        }
-
-        .match-statistics-note {
-            margin: 0;
-            color: #6b778d;
-            font-size: 0.75rem;
-            line-height: 1.5;
-        }
-
-        .match-statistics-note.error {
-            color: #a23b3b;
-        }
-
-        .match-statistics-source {
-            display: inline-block;
-            margin-top: 10px;
-            color: #28578f;
-            font-size: 0.72rem;
-            font-weight: 800;
-            text-decoration: none;
-        }
-
-        .match-statistics-source:hover {
-            text-decoration: underline;
-        }
-
-        .source-note {
-            margin: 16px 2px 0;
-            color: #78849a;
-            font-size: 0.76rem;
-        }
-
-        .message {
-            padding: 18px 20px;
-            border: 1px solid #e1e6ee;
-            border-radius: 10px;
-            background: #fff;
-            color: #53617a;
-        }
-
-        .message.error {
-            border-color: #f1c5c5;
-            background: #fff5f5;
-            color: #9c2525;
-        }
-
-        .stat-card,
-        .prediction-panel,
-        .results-panel {
-            border-color: var(--border);
-            background: var(--surface);
-            box-shadow: 0 12px 34px rgb(0 0 0 / 24%);
-        }
-
-        .stat-icon {
-            background: #202c40;
-            color: #c1d5f4;
-        }
-
-        .stat-card.wins .stat-icon {
-            background: #18352c;
-            color: #75d6a5;
-        }
-
-        .stat-card.draws .stat-icon {
-            background: #302a19;
-            color: #f5d774;
-        }
-
-        .stat-card.losses .stat-icon {
-            background: #3a202a;
-            color: #ff8e99;
-        }
-
-        .stat-value,
-        .panel-heading h2,
-        .prediction-result-title,
-        .prediction-highlight strong,
-        .probability-value,
-        .match-statistics-heading,
-        .match-statistics-value,
-        .score {
-            color: var(--text);
-        }
-
-        .stat-label,
-        .prediction-intro,
-        .prediction-highlight span,
-        .prediction-note,
-        .match-statistics-teams,
-        .match-statistics-note,
-        .source-note {
-            color: var(--text-muted);
-        }
-
-        .comparison-field label,
-        .probability-title,
-        .probability-row,
-        .match-statistics-label {
-            color: #bac8dc;
-        }
-
-        .comparison-field input {
-            border-color: #34445c;
-            background: var(--surface-inset);
-            color: var(--text);
-        }
-
-        .comparison-field input::placeholder {
-            color: #94a3b8;
-        }
-
-        .comparison-field input:focus {
-            border-color: #6d91c9;
-            box-shadow: 0 0 0 3px rgb(109 145 201 / 16%);
-        }
-
-        .prediction-error,
-        .match-statistics-note.error {
-            color: #ff939d;
-        }
-
-        .prediction-result {
-            border-color: #34445c;
-            background: linear-gradient(135deg, #172235, #111827);
-        }
-
-        .prediction-score {
-            background: #342d1b;
-            color: #f5d774;
-        }
-
-        .prediction-highlight {
-            background: #202c40;
-        }
-
-        .probability-track {
-            background: #29364a;
-        }
-
-        .probability-fill {
-            background: #7195cc;
-        }
-
-        .probability-fill.draw {
-            background: #d29d00;
-        }
-
-        .probability-fill.away {
-            background: #46ad78;
-        }
-
-        .panel-heading {
-            border-bottom-color: var(--border);
-        }
-
-        .match-count {
-            background: #302a19;
-            color: #f5d774;
-        }
-
-        thead {
-            background: #172338;
-        }
-
-        th {
-            color: #9aa8bd;
-        }
-
-        td {
-            border-top-color: #263348;
-        }
-
-        tbody tr:hover {
-            background: #172235;
-        }
-
-        .date,
-        .competition {
-            color: #b2bfd2;
-        }
-
-        .team {
-            color: var(--text);
-        }
-
-        .score span {
-            background: #233149;
-        }
-
-        .badge.win {
-            background: #183127;
-            color: #83d8aa;
-        }
-
-        .badge.draw {
-            background: #302a19;
-            color: #f0d17b;
-        }
-
-        .badge.loss {
-            background: #34202a;
-            color: #ff939d;
-        }
-
-        .badge.scheduled {
-            background: #1d2b40;
-            color: #a9c8f7;
-        }
-
-        .detail-link,
-        .match-statistics-source {
-            color: #9bc0ff;
-        }
-
-        .detail-link:hover {
-            color: #f5d774;
-        }
-
-        .match-statistics summary {
-            border-color: #34445c;
-            background: #1a2638;
-            color: #c1d6f5;
-        }
-
-        .match-statistics-box {
-            border-color: #34445c;
-            background: #111827;
-            box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
-        }
-
-        .match-statistics-item {
-            background: #202c40;
-        }
-
-        .message {
-            border-color: var(--border);
-            background: var(--surface);
-            color: #b7c3d5;
-        }
-
-        .message.error {
-            border-color: #60313b;
-            background: #2b1820;
-            color: #ff939d;
-        }
-
-        @media (max-width: 700px) {
-            .next-match-inner {
-                flex-wrap: wrap;
-                gap: 14px;
-                padding: 16px 18px;
-            }
-
-            .next-match-heading {
-                flex: 1 1 100%;
-                flex-direction: row;
-                align-items: center;
-                justify-content: space-between;
-                gap: 10px;
-            }
-
-            .next-match-fixture {
-                justify-content: flex-start;
-                gap: 12px;
-            }
-
-            .next-match-team {
-                font-size: clamp(0.9rem, 4vw, 1.15rem);
-            }
-
-            .next-match-time {
-                min-width: 66px;
-                padding: 8px 10px;
-            }
-
-            .next-match-link {
-                margin-left: auto;
-            }
-
-            .hero {
-                padding: 28px 18px 74px;
-            }
-
-            .hero-content {
-                gap: 15px;
-                margin-top: 30px;
-            }
-
-            .club-mark {
-                flex-basis: 62px;
-                width: 62px;
-                height: 62px;
-                font-size: 1.4rem;
-            }
-
-            main {
-                padding-right: 14px;
-                padding-left: 14px;
-            }
-
-            .stats {
-                gap: 8px;
-            }
-
-            .comparison-form {
-                grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-                padding: 16px;
-            }
-
-            .comparison-submit {
-                grid-column: 1 / -1;
-            }
-
-            .prediction-result {
-                margin-right: 16px;
-                margin-left: 16px;
-                padding: 14px;
-            }
-
-            .prediction-highlights {
-                gap: 6px;
-            }
-
-            .prediction-highlight {
-                padding: 10px 6px;
-            }
-
-            .prediction-error {
-                margin-right: 16px;
-                margin-left: 16px;
-            }
-
-            .stat-card {
-                min-height: 83px;
-                gap: 9px;
-                padding: 12px 10px;
-            }
-
-            .stat-icon {
-                width: 34px;
-                height: 34px;
-                flex-basis: 34px;
-                font-size: 0.95rem;
-            }
-
-            .stat-value {
-                font-size: 1.25rem;
-            }
-
-            .stat-label {
-                font-size: 0.63rem;
-            }
-
-            .panel-heading {
-                padding: 18px 16px;
-            }
-
-            th,
-            td {
-                padding-right: 12px;
-                padding-left: 12px;
-            }
-        }
-
-        :root {
-            color-scheme: dark;
-            background: #0a110e;
-            --navy: #101d17;
-            --navy-light: #193126;
-            --yellow: #c5f36b;
-            --muted: #9baa9f;
-            --surface: #111b16;
-            --surface-raised: #17241d;
-            --surface-inset: #0d1511;
-            --border: #26372d;
-            --text: #edf5ef;
-            --text-muted: #9baa9f;
-        }
-
-        body {
-            background:
-                radial-gradient(ellipse at 50% -18%, rgb(39 75 54 / 42%), transparent 50%),
-                #0a110e;
-        }
-
-        .next-match {
-            border-bottom: 1px solid #405a3c;
-            background:
-                radial-gradient(ellipse at 84% 0%, rgb(197 243 107 / 11%), transparent 38%),
-                linear-gradient(110deg, #193126, #0d1912 72%);
-        }
-
-        .next-match-label {
-            color: var(--yellow);
-        }
-
-        .next-match-time {
-            border-color: rgb(197 243 107 / 32%);
-            border-radius: 12px;
-            background: rgb(197 243 107 / 8%);
-        }
-
-        .next-match-time strong {
-            color: var(--yellow);
-        }
-
-        .next-match-link,
-        .team-picker button,
-        .comparison-submit {
-            border-radius: 11px;
-            background: var(--yellow);
-            color: #162114;
-            transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease;
-        }
-
-        .next-match-link:hover,
-        .team-picker button:hover,
-        .comparison-submit:hover {
-            transform: translateY(-1px);
-            background: #d7fa9a;
-        }
-
-        .hero {
-            background:
-                radial-gradient(ellipse at 82% 0%, rgb(104 153 85 / 18%), transparent 34%),
-                linear-gradient(125deg, #10271d, #0b1711 72%);
-        }
-
-        .hero::after {
-            border-color: rgb(197 243 107 / 12%);
-            box-shadow: 0 0 0 36px rgb(197 243 107 / 3%), 0 0 0 72px rgb(197 243 107 / 2%);
-        }
-
-        .topline {
-            letter-spacing: 0.1em;
-        }
-
-        .topline-mark {
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            box-shadow: 0 0 18px rgb(197 243 107 / 48%);
-        }
-
-        .topline-link {
-            padding: 10px 14px;
-            border-color: rgb(197 243 107 / 32%);
-            border-radius: 999px;
-            background: rgb(197 243 107 / 8%);
-            color: var(--yellow);
-            transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
-        }
-
-        .topline-link:hover {
-            transform: translateY(-1px);
-            border-color: rgb(197 243 107 / 58%);
-            background: rgb(197 243 107 / 14%);
-        }
-
-        .club-mark {
-            border-color: rgb(197 243 107 / 68%);
-            box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
-        }
-
-        .season {
-            border-color: rgb(197 243 107 / 24%);
-            border-radius: 999px;
-            background: rgb(197 243 107 / 8%);
-            color: #d8f6af;
-        }
-
-        .team-picker input {
-            min-height: 44px;
-            border-color: #3a5142;
-            border-radius: 11px;
-            background: rgb(255 255 255 / 6%);
-            transition: border-color 150ms ease, box-shadow 150ms ease;
-        }
-
-        .team-picker input:focus {
-            border-color: var(--yellow);
-            box-shadow: 0 0 0 4px rgb(197 243 107 / 12%);
-        }
-
-        main {
-            margin-top: -48px;
-        }
-
-        .stat-card,
-        .prediction-panel,
-        .results-panel {
-            border-color: var(--border);
-            border-radius: 16px;
-            background: rgb(17 27 22 / 96%);
-            box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
-        }
-
-        .stat-card {
-            transition: transform 160ms ease, border-color 160ms ease;
-        }
-
-        .stat-card:hover {
-            transform: translateY(-2px);
-            border-color: #3a5142;
-        }
-
-        .stat-icon {
-            border-radius: 12px;
-            background: #1b2b21;
-            color: #c5f36b;
-        }
-
-        .stat-card.wins .stat-icon {
-            background: #173328;
-            color: #8de0ad;
-        }
-
-        .stat-card.draws .stat-icon {
-            background: #302f1b;
-            color: #d7e982;
-        }
-
-        .stat-card.losses .stat-icon {
-            background: #39232a;
-            color: #ff9aa4;
-        }
-
-        .stat-value,
-        .panel-heading h2,
-        .prediction-result-title,
-        .prediction-highlight strong,
-        .probability-value,
-        .match-statistics-heading,
-        .match-statistics-value,
-        .score {
-            color: var(--text);
-        }
-
-        .prediction-panel,
-        .results-panel {
-            overflow: hidden;
-        }
-
-        .prediction-intro,
-        .prediction-note,
-        .source-note,
-        .match-statistics-note {
-            color: var(--text-muted);
-        }
-
-        .panel-heading {
-            border-bottom-color: var(--border);
-            background: linear-gradient(110deg, #17251d, #111b16);
-        }
-
-        .comparison-form {
-            gap: 14px;
-        }
-
-        .comparison-field label,
-        .probability-title,
-        .probability-row,
-        .match-statistics-label {
-            color: #b7c8bb;
-        }
-
-        .comparison-field input {
-            min-height: 44px;
-            border-color: #344a3a;
-            border-radius: 11px;
-            background: #0d1511;
-            color: var(--text);
-            transition: border-color 150ms ease, box-shadow 150ms ease;
-        }
-
-        .comparison-field input:focus {
-            border-color: #a4d75c;
-            box-shadow: 0 0 0 4px rgb(197 243 107 / 11%);
-        }
-
-        .comparison-vs {
-            color: #9baa9f;
-        }
-
-        .comparison-submit {
-            min-height: 44px;
-        }
-
-        .prediction-result {
-            border-color: #344a3a;
-            border-radius: 14px;
-            background:
-                radial-gradient(ellipse at 100% 0%, rgb(197 243 107 / 8%), transparent 42%),
-                linear-gradient(135deg, #17251d, #111b16);
-        }
-
-        .prediction-score,
-        .match-count {
-            border: 1px solid rgb(197 243 107 / 18%);
-            border-radius: 999px;
-            background: rgb(197 243 107 / 9%);
-            color: #d3f79a;
-        }
-
-        .prediction-highlight {
-            border: 1px solid #2b3c30;
-            border-radius: 11px;
-            background: #17241d;
-        }
-
-        .probability-track {
-            background: #293a2f;
-        }
-
-        .probability-fill {
-            background: #c5f36b;
-        }
-
-        .probability-fill.draw {
-            background: #dfc65d;
-        }
-
-        .probability-fill.away {
-            background: #64c88b;
-        }
-
-        .results-panel {
-            border-radius: 16px;
-        }
-
-        .table-scroll {
-            scrollbar-color: #435b48 #111b16;
-        }
-
-        thead {
-            background: #17251d;
-        }
-
-        th {
-            color: #9baa9f;
-        }
-
-        td {
-            border-top-color: #26372d;
-        }
-
-        tbody tr:hover {
-            background: #17241d;
-        }
-
-        .date,
-        .competition {
-            color: #b7c8bb;
-        }
-
-        .score span,
-        .match-statistics summary {
-            border: 1px solid #344a3a;
-            border-radius: 9px;
-            background: #1b2b21;
-            color: #edf5ef;
-        }
-
-        .badge {
-            border-radius: 999px;
-        }
-
-        .badge.win {
-            background: #183729;
-            color: #8de0ad;
-        }
-
-        .badge.draw {
-            background: #302f1b;
-            color: #e4d779;
-        }
-
-        .badge.loss {
-            background: #39232a;
-            color: #ff9aa4;
-        }
-
-        .badge.scheduled {
-            background: #1c3025;
-            color: #bce584;
-        }
-
-        .detail-link,
-        .match-statistics-source {
-            color: #c5f36b;
-        }
-
-        .detail-link:hover {
-            color: #e2ffb5;
-        }
-
-        .match-statistics summary {
-            transition: border-color 140ms ease, background 140ms ease;
-        }
-
-        .match-statistics summary:hover {
-            border-color: #708d55;
-            background: #223327;
-        }
-
-        .match-statistics-box {
-            border-color: #344a3a;
-            border-radius: 12px;
-            background: #111b16;
-            box-shadow: 0 16px 38px rgb(0 0 0 / 38%);
-        }
-
-        .match-statistics-item {
-            border-radius: 8px;
-            background: #1b2b21;
-        }
-
-        .message {
-            border-color: var(--border);
-            border-radius: 12px;
-            background: var(--surface);
-            color: #c2d0c5;
-        }
-
-        .message.error,
-        .prediction-error {
-            border-color: #60343b;
-            background: #2b1c20;
-            color: #ff9aa4;
-        }
-
-        button:focus-visible,
-        a:focus-visible,
-        input:focus-visible,
-        summary:focus-visible {
-            outline: 2px solid #c5f36b;
-            outline-offset: 3px;
-        }
-
-        @media (max-width: 700px) {
-            .topline {
-                letter-spacing: 0.04em;
-            }
-
-            .topline-link {
-                padding: 8px 11px;
-            }
-
-            .stat-card {
-                border-radius: 13px;
-            }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-            *,
-            *::before,
-            *::after {
-                scroll-behavior: auto !important;
-                transition-duration: 0.01ms !important;
-            }
+            width: 72px; height: 72px; border-radius: 50%; flex: none;
+            display: grid; place-items: center; overflow: hidden;
+            background: var(--card-3); font-size: 24px; font-weight: 800; color: var(--muted);
+        }
+        .club-mark img { width: 52px; height: 52px; object-fit: contain; }
+        .team-hero h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+        .team-hero p { margin: 4px 0 0; color: var(--muted); }
+        .hero-stats { margin-left: auto; display: flex; gap: 10px; }
+        .stat { min-width: 92px; padding: 10px 14px; border-radius: 14px; background: var(--card-2); text-align: center; }
+        .stat strong { display: block; font-size: 24px; line-height: 1.1; }
+        .stat span { color: var(--muted); font-size: 12px; font-weight: 600; }
+        .stat.wins strong { color: var(--win); }
+        .stat.draws strong { color: var(--draw); }
+        .stat.losses strong { color: var(--loss); }
+
+        .next-match { margin-bottom: 16px; background: linear-gradient(135deg, #20233f, var(--card)); border-color: rgba(107,124,255,.35); }
+        .next-body { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; padding: 18px; }
+        .next-team { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 17px; min-width: 0; }
+        .next-team.away { justify-content: flex-end; text-align: right; }
+        .next-team .team-logo, .next-team .logo-fallback { width: 36px; height: 36px; }
+        .next-mid { text-align: center; }
+        .next-mid strong { display: block; font-size: 22px; }
+        .next-mid span { color: var(--muted); font-size: 12px; }
+        .next-link { display: block; padding: 0 18px 16px; color: #9aa5ff; text-decoration: none; font-weight: 700; font-size: 13px; }
+
+        /* ---- maç listesi ---- */
+        .fx-row { border-top: 1px solid var(--line); padding: 12px 18px; }
+        .fx-row:first-of-type { border-top: 0; }
+        .fx-main { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+        .fx-date { font-size: 12px; color: var(--muted); line-height: 1.3; }
+        .fx-date b { display: block; color: var(--text); font-size: 12.5px; }
+        .fx-teams { display: grid; gap: 7px; min-width: 0; }
+        .fx-team { display: flex; align-items: center; gap: 10px; font-weight: 600; min-width: 0; }
+        .fx-team .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .fx-team .sc { font-weight: 800; font-variant-numeric: tabular-nums; min-width: 20px; text-align: right; }
+        .fx-team.own .name { color: #fff; }
+        .fx-side { display: grid; gap: 6px; justify-items: end; font-size: 12px; color: var(--muted); }
+        .fx-ht { font-size: 11.5px; }
+
+        .match-statistics { margin-top: 10px; }
+        .match-statistics summary { cursor: pointer; color: #9aa5ff; font-weight: 700; font-size: 12.5px; list-style: none; }
+        .match-statistics summary::-webkit-details-marker { display: none; }
+        .match-statistics summary::after { content: " ▾"; }
+        .match-statistics[open] summary::after { content: " ▴"; }
+        .match-statistics-box { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--card-2); }
+        .match-statistics-heading { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+        .match-statistics-teams { display: flex; justify-content: space-between; font-weight: 800; margin-bottom: 6px; }
+        .match-statistics-grid { display: grid; gap: 4px; }
+        .match-statistics-item { display: grid; grid-template-columns: 60px 1fr 60px; gap: 8px; text-align: center; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+        .match-statistics-value { font-weight: 800; }
+        .match-statistics-label { color: var(--muted); }
+        .match-statistics-note { margin: 0 0 6px; color: var(--muted); font-size: 12.5px; }
+        .match-statistics-note.error { color: #ffb3b9; }
+        .match-statistics-source { color: #9aa5ff; font-size: 12.5px; text-decoration: none; }
+
+        /* ---- tahmin ---- */
+        .rail { display: grid; gap: 16px; position: sticky; top: 76px; }
+        .pred-form { padding: 16px 18px; display: grid; gap: 12px; }
+        .pred-form .vs { text-align: center; color: var(--faint); font-weight: 800; font-size: 12px; }
+        .pred-note { margin: 0; padding: 0 18px 16px; color: var(--faint); font-size: 12px; }
+        .pred-error { margin: 0 18px 16px; padding: 12px 14px; border-radius: 12px; background: var(--live-soft); color: #ffb3b9; }
+        .pred-result { padding: 0 18px 8px; }
+        .pred-title { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-weight: 800; margin: 0 0 12px; font-size: 14px; }
+        .pred-score { color: #9aa5ff; white-space: nowrap; }
+        .highlights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+        .highlight { background: var(--card-2); border-radius: 12px; padding: 10px; text-align: center; }
+        .highlight strong { display: block; font-size: 14px; }
+        .highlight span { color: var(--muted); font-size: 11px; }
+        .prob { display: grid; grid-template-columns: 1fr 70px 38px; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
+        .prob > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .track { height: 6px; border-radius: 3px; background: var(--card-3); overflow: hidden; }
+        .fill { height: 100%; background: var(--accent); }
+        .fill.draw { background: var(--draw); }
+        .fill.away { background: var(--loss); }
+
+        @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } .rail { position: static; } }
+        @media (max-width: 620px) {
+            .hero-stats { margin-left: 0; width: 100%; }
+            .stat { flex: 1; min-width: 0; }
+            .fx-main { grid-template-columns: 1fr auto; }
+            .fx-date { grid-column: 1 / -1; }
+            .next-body { grid-template-columns: 1fr; }
+            .next-team.away { justify-content: flex-start; text-align: left; }
         }
     </style>
 </head>
-<body class="dark-page">
-    {% if upcoming_match %}
-    <section class="next-match" aria-labelledby="next-match-title">
-        <div class="next-match-inner">
-            <div class="next-match-heading">
-                <span class="next-match-label" id="next-match-title"><span class="live-dot" aria-hidden="true"></span> Sıradaki maç</span>
-                <span class="next-match-meta">{{ upcoming_match.league }} · {{ upcoming_match.date }}</span>
+<body>
+    {% set active_page = 'matches' %}
+    {% set search_value = team_input %}
+    {% include '_header.html' %}
+
+    <main class="page">
+        <section class="card team-hero">
+            <div class="club-mark" aria-hidden="true">
+                {% if team_logo %}<img class="team-logo" src="{{ team_logo }}" alt="" loading="lazy">{% else %}{{ team_name[:2]|upper }}{% endif %}
             </div>
-            <div class="next-match-fixture" aria-label="{{ upcoming_match.home }} - {{ upcoming_match.away }}">
-                <span class="next-match-team">
-                    {% if upcoming_match.home_logo %}<img src="{{ upcoming_match.home_logo }}" alt="" loading="lazy">{% endif %}
-                    {{ upcoming_match.home }}
-                </span>
-                <span class="next-match-vs">VS</span>
-                <span class="next-match-team">
-                    {% if upcoming_match.away_logo %}<img src="{{ upcoming_match.away_logo }}" alt="" loading="lazy">{% endif %}
-                    {{ upcoming_match.away }}
-                </span>
+            <div>
+                <h1>{{ team_name }}</h1>
+                <p>Maç sonuçları ve gelecek karşılaşmalar · <span class="chip accent">{{ season_label }} sezonu</span></p>
             </div>
-            <div class="next-match-time">
-                <strong>{{ upcoming_match.time or '—' }}</strong>
-                <span>Başlama</span>
+            {% if not error %}
+            <div class="hero-stats" aria-label="Özet">
+                <div class="stat wins"><strong>{{ stats.wins }}</strong><span>Galibiyet</span></div>
+                <div class="stat draws"><strong>{{ stats.draws }}</strong><span>Beraberlik</span></div>
+                <div class="stat losses"><strong>{{ stats.losses }}</strong><span>Mağlubiyet</span></div>
             </div>
-            {% if upcoming_match.url %}
-                <a class="next-match-link" href="{{ upcoming_match.url }}" target="_blank" rel="noopener noreferrer">Maç detayları ↗</a>
             {% endif %}
-        </div>
-    </section>
-    {% endif %}
+        </section>
 
-    <header class="hero">
-        <div class="hero-inner">
-            <div class="topline"><span class="topline-mark"></span> Takım fikstür ve sonuç merkezi<a class="topline-link" href="/iddaa-bot">İddaa tahmin botu</a></div>
-            <div class="hero-content">
-                <div class="club-mark {{ 'has-logo' if team_logo else '' }}" aria-hidden="true">
-                    {% if team_logo %}<img src="{{ team_logo }}" alt="" loading="lazy">{% else %}{{ team_name[:2]|upper }}{% endif %}
-                </div>
-                <div class="hero-copy">
-                    <h1>{{ team_name }} maçları</h1>
-                    <p>Takımın oynanmış maçları ve gelecek karşılaşmaları</p>
-                    <span class="season">{{ season_label }} SEZONU</span>
-                </div>
-            </div>
-            <form class="team-picker" method="get" action="/">
-                <label for="team">Fikstürünü görmek istediğin takımı yaz</label>
-                <input id="team" name="team" type="text" value="{{ team_input }}" placeholder="Örn. Galatasaray, Beşiktaş, Trabzonspor" maxlength="80" required>
-                <button type="submit">Takımı getir</button>
-                <p class="team-picker-hint">Takım adını Türkçe karakterlerle yazabilirsin.</p>
-            </form>
-        </div>
-    </header>
-
-    <main>
         {% if error %}
             <p class="message error" role="alert">{{ error }}</p>
         {% else %}
-        <section class="stats" aria-label="Sezon özeti">
-            <div class="stat-card wins">
-                <span class="stat-icon" aria-hidden="true">W</span>
-                <span><strong class="stat-value">{{ stats.wins }}</strong><span class="stat-label">Galibiyet</span></span>
-            </div>
-            <div class="stat-card draws">
-                <span class="stat-icon" aria-hidden="true">=</span>
-                <span><strong class="stat-value">{{ stats.draws }}</strong><span class="stat-label">Beraberlik</span></span>
-            </div>
-            <div class="stat-card losses">
-                <span class="stat-icon" aria-hidden="true">L</span>
-                <span><strong class="stat-value">{{ stats.losses }}</strong><span class="stat-label">Mağlubiyet</span></span>
-            </div>
-        </section>
-
-        <section class="prediction-panel" aria-labelledby="prediction-title">
-            <div class="panel-heading">
-                <div>
-                    <h2 id="prediction-title">Maç tahmini</h2>
-                    <p class="prediction-intro">İki takımın oynanmış maçlarındaki gol ortalamalarına göre olası skor ve sonuç tahmini.</p>
+            {% if upcoming_match %}
+            <section class="card next-match" aria-label="Sıradaki maç">
+                <div class="card-head">
+                    <h2>Sıradaki maç</h2>
+                    <span class="chip accent">{{ upcoming_match.league + ' · ' if upcoming_match.league }}{{ upcoming_match.date }}</span>
                 </div>
-            </div>
-            <form class="comparison-form" method="get" action="/">
-                <input type="hidden" name="team" value="{{ team_input }}">
-                <div class="comparison-field">
-                    <label for="comparison-home">Ev sahibi</label>
-                    <input id="comparison-home" name="comparison_home" value="{{ comparison_home_input or team_name }}" placeholder="Örn. Fenerbahçe" maxlength="80" required>
-                </div>
-                <span class="comparison-vs" aria-hidden="true">VS</span>
-                <div class="comparison-field">
-                    <label for="comparison-away">Deplasman</label>
-                    <input id="comparison-away" name="comparison_away" value="{{ comparison_away_input }}" placeholder="Örn. Galatasaray" maxlength="80" required>
-                </div>
-                <button class="comparison-submit" type="submit">Tahmin oluştur</button>
-            </form>
-
-            {% if prediction_error %}
-                <p class="prediction-error" role="alert">{{ prediction_error }}</p>
-            {% elif prediction %}
-                <div class="prediction-result" aria-live="polite">
-                    <h3 class="prediction-result-title">
-                        <span>{{ prediction.home_team }} – {{ prediction.away_team }} tahmini</span>
-                        <span class="prediction-score">{{ prediction.predicted_score }} · {{ prediction.predicted_score_probability }}%</span>
-                    </h3>
-                    <div class="prediction-highlights">
-                        <div class="prediction-highlight">
-                            <strong>{{ prediction.most_likely_outcome }}</strong>
-                            <span>En olası sonuç</span>
-                        </div>
-                        <div class="prediction-highlight">
-                            <strong>{{ prediction.home_expected_goals }} – {{ prediction.away_expected_goals }}</strong>
-                            <span>Beklenen gol</span>
-                        </div>
-                        <div class="prediction-highlight">
-                            <strong>{{ prediction.over_2_5_probability }}%</strong>
-                            <span>2,5 üstü gol olasılığı</span>
-                        </div>
+                <div class="next-body">
+                    <div class="next-team">
+                        {% if upcoming_match.home_logo %}<img class="team-logo" src="{{ upcoming_match.home_logo }}" alt="">{% else %}<span class="logo-fallback"></span>{% endif %}
+                        <span>{{ upcoming_match.home }}</span>
                     </div>
-                    <p class="probability-title">Maç sonucu olasılıkları</p>
-                    <div class="probability-list">
-                        <div class="probability-row">
-                            <span>{{ prediction.home_team }} kazanır</span>
-                            <div class="probability-track"><div class="probability-fill" style="width: {{ prediction.home_win_probability }}%"></div></div>
-                            <strong class="probability-value">{{ prediction.home_win_probability }}%</strong>
-                        </div>
-                        <div class="probability-row">
-                            <span>Beraberlik</span>
-                            <div class="probability-track"><div class="probability-fill draw" style="width: {{ prediction.draw_probability }}%"></div></div>
-                            <strong class="probability-value">{{ prediction.draw_probability }}%</strong>
-                        </div>
-                        <div class="probability-row">
-                            <span>{{ prediction.away_team }} kazanır</span>
-                            <div class="probability-track"><div class="probability-fill away" style="width: {{ prediction.away_win_probability }}%"></div></div>
-                            <strong class="probability-value">{{ prediction.away_win_probability }}%</strong>
-                        </div>
+                    <div class="next-mid"><strong>{{ upcoming_match.time or 'VS' }}</strong><span>{{ 'Başlama' if upcoming_match.time else '' }}</span></div>
+                    <div class="next-team away">
+                        <span>{{ upcoming_match.away }}</span>
+                        {% if upcoming_match.away_logo %}<img class="team-logo" src="{{ upcoming_match.away_logo }}" alt="">{% else %}<span class="logo-fallback"></span>{% endif %}
                     </div>
-                    <p class="prediction-note">Tahmin; takımların sırasıyla {{ prediction.home_games }} ve {{ prediction.away_games }} oynanmış maçtaki maç başına attığı/yediği gol ortalamaları ve Poisson olasılık modeli kullanılarak hesaplanan yaklaşık bir istatistiktir; maç sonucu garantisi değildir.</p>
                 </div>
+                {% if upcoming_match.url %}
+                    <a class="next-link" href="{{ upcoming_match.url }}" target="_blank" rel="noopener noreferrer">Maç detayları ↗</a>
+                {% endif %}
+            </section>
             {% endif %}
-        </section>
 
-        <section class="results-panel" aria-labelledby="results-title">
-            <div class="panel-heading">
-                <h2 id="results-title">Tüm maçlar · Tarih sırasıyla</h2>
-                <span class="match-count">{{ matches|length }} KARŞILAŞMA</span>
-            </div>
-            {% if matches %}
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                        <tr>
-                            <th scope="col">Tarih</th>
-                            <th scope="col">Organizasyon</th>
-                            <th scope="col">Ev sahibi</th>
-                            <th scope="col">Skor</th>
-                            <th scope="col">Deplasman</th>
-                            <th scope="col">İlk yarı</th>
-                            <th scope="col">Sonuç</th>
-                            <th scope="col">Maç istatistikleri</th>
-                        </tr>
-                    </thead>
-                    <tbody>
+            <div class="layout">
+                <section class="card" aria-labelledby="results-title">
+                    <div class="card-head">
+                        <h2 id="results-title">Tüm maçlar · tarih sırasıyla</h2>
+                        <span class="chip">{{ matches|length }} karşılaşma</span>
+                    </div>
+                    {% if matches %}
                         {% for match in matches %}
-                            <tr>
-                                <td class="date">{{ match.date }}</td>
-                                <td class="competition">{{ match.league }}</td>
-                                <td class="team"><span class="fixture-team">
-                                    {% if match.home_logo %}<img src="{{ match.home_logo }}" alt="" loading="lazy">{% endif %}
-                                    {{ match.home }}
-                                </span></td>
-                                <td class="score"><span>{{ match.score }}</span></td>
-                                <td class="team"><span class="fixture-team">
-                                    {% if match.away_logo %}<img src="{{ match.away_logo }}" alt="" loading="lazy">{% endif %}
-                                    {{ match.away }}
-                                </span></td>
-                                <td>{{ match.half_time or '—' }}</td>
-                                <td>
-                                    {% if not match.played %}
-                                        <span class="badge scheduled">Oynanacak</span>
-                                    {% else %}
-                                        {% set badge_class = 'win' if match.result == 'Galibiyet' else ('draw' if match.result == 'Berabere' else 'loss') %}
-                                        <span class="badge {{ badge_class }}">{{ match.result or 'Tamamlandı' }}</span>
-                                    {% endif %}
-                                </td>
-                                <td>
-                                    {% if match.played %}
-                                        <details class="match-statistics" data-statistics-url="{{ match.statistics_url or '' }}" data-home-team="{{ match.home }}" data-away-team="{{ match.away }}" data-match-date="{{ match.date }}" data-statistics-loaded="{{ 'true' if match.statistics else 'false' }}">
-                                            <summary>İstatistikler</summary>
-                                            <div class="match-statistics-box" data-statistics-content>
-                                                <div class="match-statistics-heading">
-                                                    <span>Maç istatistikleri</span>
-                                                    <span>{{ match.date }}</span>
-                                                </div>
-                                                {% if match.statistics_url %}
-                                                    <p class="match-statistics-note">İstatistikler bu bölümü açtığında yüklenecek.</p>
-                                                    <a class="match-statistics-source" href="{{ match.statistics_url }}" target="_blank" rel="noopener noreferrer">Mackolik istatistik sayfası ↗</a>
-                                                {% elif match.statistics_error %}
-                                                    <p class="match-statistics-note error">Mackolik istatistik sayfasına şu anda erişilemiyor.</p>
-                                                {% else %}
-                                                    <p class="match-statistics-note">Bu maç için Mackolik'te ayrıntılı istatistik verisi bulunmuyor.</p>
-                                                {% endif %}
-                                            </div>
-                                        </details>
-                                    {% elif match.url %}
-                                        <a class="detail-link" href="{{ match.url }}" target="_blank" rel="noopener noreferrer">Sporx ↗</a>
-                                    {% endif %}
-                                </td>
-                            </tr>
+                            {% set sc = match.score.split('-') if match.played else ['', ''] %}
+                            <article class="fx-row">
+                                <div class="fx-main">
+                                    <div class="fx-date"><b>{{ match.date }}</b>{{ match.time or '' }}{{ ' · ' if match.time and match.league }}{{ match.league }}</div>
+                                    <div class="fx-teams">
+                                        <div class="fx-team {{ 'own' if match.home|lower == team_name|lower }}">
+                                            {% if match.home_logo %}<img class="team-logo" src="{{ match.home_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
+                                            <span class="name">{{ match.home }}</span><b class="sc">{{ sc[0]|trim if sc|length > 1 else '' }}</b>
+                                        </div>
+                                        <div class="fx-team {{ 'own' if match.away|lower == team_name|lower }}">
+                                            {% if match.away_logo %}<img class="team-logo" src="{{ match.away_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
+                                            <span class="name">{{ match.away }}</span><b class="sc">{{ sc[1]|trim if sc|length > 1 else '' }}</b>
+                                        </div>
+                                    </div>
+                                    <div class="fx-side">
+                                        {% if not match.played %}
+                                            <span class="badge">Oynanacak</span>
+                                        {% else %}
+                                            {% set badge_class = 'win' if match.result == 'Galibiyet' else ('draw' if match.result == 'Berabere' else 'loss') %}
+                                            <span class="badge {{ badge_class }}">{{ match.result or 'Tamamlandı' }}</span>
+                                            {% if match.half_time %}<span class="fx-ht">İY {{ match.half_time }}</span>{% endif %}
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                {% if match.played and (match.statistics_url or match.statistics_error) %}
+                                    <details class="match-statistics" data-statistics-url="{{ match.statistics_url or '' }}" data-home-team="{{ match.home }}" data-away-team="{{ match.away }}" data-match-date="{{ match.date }}" data-statistics-loaded="false">
+                                        <summary>İstatistikler</summary>
+                                        <div class="match-statistics-box" data-statistics-content>
+                                            <div class="match-statistics-heading"><span>Maç istatistikleri</span><span>{{ match.date }}</span></div>
+                                            {% if match.statistics_url %}
+                                                <p class="match-statistics-note">İstatistikler bu bölümü açtığında yüklenecek.</p>
+                                                <a class="match-statistics-source" href="{{ match.statistics_url }}" target="_blank" rel="noopener noreferrer">Mackolik istatistik sayfası ↗</a>
+                                            {% else %}
+                                                <p class="match-statistics-note error">Mackolik istatistik sayfasına şu anda erişilemiyor.</p>
+                                            {% endif %}
+                                        </div>
+                                    </details>
+                                {% endif %}
+                            </article>
                         {% endfor %}
-                    </tbody>
-                </table>
+                    {% else %}
+                        <p class="message" style="margin:18px">Bu takım için henüz maç bulunamadı.</p>
+                    {% endif %}
+                </section>
+
+                <aside class="rail">
+                    <section class="card" aria-labelledby="prediction-title">
+                        <div class="card-head">
+                            <div>
+                                <h2 id="prediction-title">Maç tahmini</h2>
+                                <p>Gol ortalamalarına göre olası skor ve sonuç.</p>
+                            </div>
+                        </div>
+                        <form class="pred-form" method="get" action="/">
+                            <input type="hidden" name="team" value="{{ team_input }}">
+                            <div class="field">
+                                <label for="comparison-home">Ev sahibi</label>
+                                <input id="comparison-home" name="comparison_home" value="{{ comparison_home_input or team_name }}" placeholder="Örn. Fenerbahçe" maxlength="80" required>
+                            </div>
+                            <div class="vs" aria-hidden="true">VS</div>
+                            <div class="field">
+                                <label for="comparison-away">Deplasman</label>
+                                <input id="comparison-away" name="comparison_away" value="{{ comparison_away_input }}" placeholder="Örn. Galatasaray" maxlength="80" required>
+                            </div>
+                            <button class="btn accent" type="submit">Tahmin oluştur</button>
+                        </form>
+
+                        {% if prediction_error %}
+                            <p class="pred-error" role="alert">{{ prediction_error }}</p>
+                        {% elif prediction %}
+                            <div class="pred-result" aria-live="polite">
+                                <h3 class="pred-title"><span>{{ prediction.home_team }} – {{ prediction.away_team }}</span><span class="pred-score">{{ prediction.predicted_score }} · %{{ prediction.predicted_score_probability }}</span></h3>
+                                <div class="highlights">
+                                    <div class="highlight"><strong>{{ prediction.most_likely_outcome }}</strong><span>En olası sonuç</span></div>
+                                    <div class="highlight"><strong>{{ prediction.home_expected_goals }} – {{ prediction.away_expected_goals }}</strong><span>Beklenen gol</span></div>
+                                    <div class="highlight"><strong>%{{ prediction.over_2_5_probability }}</strong><span>2,5 üstü</span></div>
+                                </div>
+                                <div class="prob"><span>{{ prediction.home_team }}</span><div class="track"><div class="fill" style="width: {{ prediction.home_win_probability }}%"></div></div><strong>{{ prediction.home_win_probability }}%</strong></div>
+                                <div class="prob"><span>Beraberlik</span><div class="track"><div class="fill draw" style="width: {{ prediction.draw_probability }}%"></div></div><strong>{{ prediction.draw_probability }}%</strong></div>
+                                <div class="prob"><span>{{ prediction.away_team }}</span><div class="track"><div class="fill away" style="width: {{ prediction.away_win_probability }}%"></div></div><strong>{{ prediction.away_win_probability }}%</strong></div>
+                            </div>
+                            <p class="pred-note">Tahmin; takımların {{ prediction.home_games }} ve {{ prediction.away_games }} oynanmış maçındaki gol ortalamaları ve Poisson modeliyle hesaplanan yaklaşık bir istatistiktir; sonuç garantisi değildir.</p>
+                        {% endif %}
+                    </section>
+                </aside>
             </div>
-            {% else %}
-                <p class="message">Bu takım için henüz oynanmış maç bulunamadı.</p>
-            {% endif %}
-        </section>
-        <p class="source-note">Fikstür, skorlar ve güncel takım armaları Sporx'tan; oynanmış maç istatistikleri Mackolik'ten alınmıştır.</p>
+            <footer class="footer"><span>Fikstür ve skorlar Mackolik’ten (erişilemezse Sofascore’dan) alınır; maç istatistikleri Mackolik’tendir.</span></footer>
         {% endif %}
     </main>
+
     <script>
         document.querySelectorAll(".match-statistics[data-statistics-url]").forEach((details) => {
             details.addEventListener("toggle", async () => {
-                if (!details.open || details.dataset.statisticsLoaded === "true" || details.dataset.statisticsLoading === "true") {
+                if (!details.open || !details.dataset.statisticsUrl || details.dataset.statisticsLoaded === "true" || details.dataset.statisticsLoading === "true") {
                     return;
                 }
 

@@ -6,7 +6,7 @@ import sys
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from math import exp, factorial
@@ -45,7 +45,13 @@ def compress_html_response(response):
     return response
 
 
-SPORX_FIXTURE_URL = "https://www.sporx.com/{slug}-fiksturu-ve-mac-sonuclari"
+SOFASCORE_API_URL = "https://api.sofascore.com/api/v1"
+SOFASCORE_TEAM_IMAGE_URL = "https://api.sofascore.app/api/v1/team/{team_id}/image"
+TR_TZ = timezone(timedelta(hours=3), "TRT")  # Türkiye sabit UTC+3
+TURKISH_MONTH_NAMES = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+]
 MACKOLIK_SEARCH_URL = "https://www.mackolik.com/arama"
 MACKOLIK_LIVE_SCORES_URL = "https://vd.mackolik.com/livedata"
 IDDAA_EVENTS_URL = "https://sportsbookv2.iddaa.com/sportsbook/events"
@@ -91,8 +97,16 @@ def fixture_date_key(date_text):
         raise ValueError(f"Fikstür tarihi okunamadı: {date_text}") from error
 
 
+def today_tr():
+    return datetime.now(TR_TZ).date()
+
+
+def format_turkish_date(value):
+    return f"{value.day} {TURKISH_MONTH_NAMES[value.month - 1]} {value.year}"
+
+
 def current_season_label():
-    today = date.today()
+    today = today_tr()
     season_start = today.year if today.month >= 7 else today.year - 1
     return f"{season_start} / {season_start + 1}"
 
@@ -127,7 +141,10 @@ def mackolik_headers():
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/131.0.0.0 Safari/537.36"
         ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8",
+        "Referer": "https://www.mackolik.com/",
+        "Upgrade-Insecure-Requests": "1",
     }
 
 
@@ -163,11 +180,12 @@ def mackolik_get(url, **kwargs):
             if response.status_code not in MACKOLIK_RETRYABLE_STATUS_CODES:
                 return response
             app.logger.warning(
-                "Geçici HTTP %s (%s), deneme %s/%s",
+                "Geçici HTTP %s %s, deneme %s/%s: %.200s",
                 response.status_code,
-                urlparse(url).netloc,
+                url,
                 attempt + 1,
                 MACKOLIK_REQUEST_ATTEMPTS,
+                (response.text or "").replace("\n", " "),
             )
             if attempt + 1 == MACKOLIK_REQUEST_ATTEMPTS:
                 return response
@@ -389,7 +407,7 @@ def fetch_iddaa_match_markets(event_ids, fixtures=None):
 
 def fetch_daily_matches_and_markets():
     with ThreadPoolExecutor(max_workers=3) as executor:
-        matches_future = executor.submit(fetch_mackolik_live_and_upcoming_matches)
+        matches_future = executor.submit(fetch_daily_matches)
         events_future = executor.submit(fetch_iddaa_events)
         market_config_future = executor.submit(fetch_iddaa_market_config)
 
@@ -412,7 +430,7 @@ def fetch_daily_matches_and_markets():
 def fetch_mackolik_live_and_upcoming_matches():
     response = mackolik_get(
         MACKOLIK_LIVE_SCORES_URL,
-        params={"date": date.today().strftime("%d/%m/%Y")},
+        params={"date": today_tr().strftime("%d/%m/%Y")},
         headers={
             **mackolik_headers(),
             "Referer": "https://arsiv.mackolik.com/Canli-Sonuclar",
@@ -482,14 +500,337 @@ def fetch_mackolik_live_and_upcoming_matches():
             }
         )
 
-    matches.sort(key=lambda match: match["time"] or "99:99")
+    # Mackolik'in kendi sırası korunur (lig sırası + maç sırası); alfabetik/saat sıralaması yapılmaz.
     return matches
+
+
+# ----------------------------------------------------------------------------
+# Sofascore (Mackolik hata verirse yedek kaynak)
+# ----------------------------------------------------------------------------
+
+
+def sofascore_headers():
+    return {
+        **mackolik_headers(),
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.sofascore.com/",
+        "Origin": "https://www.sofascore.com",
+    }
+
+
+def sofascore_json(path, **params):
+    response = mackolik_get(
+        f"{SOFASCORE_API_URL}{path}",
+        params=params or None,
+        headers=sofascore_headers(),
+        timeout=15,
+    )
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise ValueError("Sofascore yanıtı okunamadı.") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Sofascore yanıtı beklenmeyen biçimde geldi.")
+    return payload
+
+
+def sofascore_team_logo(team):
+    team_id = (team or {}).get("id")
+    return SOFASCORE_TEAM_IMAGE_URL.format(team_id=team_id) if isinstance(team_id, int) else ""
+
+
+def sofascore_event_state(event):
+    """(match_status, status_label, is_live, is_finished) döndürür."""
+    status = event.get("status") or {}
+    status_type = status.get("type")
+    code = status.get("code")
+    if status_type == "finished":
+        return "finished", "Oynandı", False, True
+    if status_type in ("canceled", "postponed"):
+        return "postponed", "Ertelendi" if status_type == "postponed" else "İptal", False, False
+    if status_type in ("inprogress", "interrupted"):
+        if code == 31:
+            return "live", "Devre Arası", True, False
+        period_start = (event.get("time") or {}).get("currentPeriodStartTimestamp")
+        initial = (event.get("time") or {}).get("initial") or 0
+        if isinstance(period_start, (int, float)):
+            minute = int((time.time() - period_start) // 60 + initial // 60) + 1
+            return "live", f"{max(minute, 1)}'", True, False
+        return "live", status.get("description") or "Canlı", True, False
+    return "upcoming", "Oynanacak", False, False
+
+
+def sofascore_score(event):
+    home = (event.get("homeScore") or {}).get("current")
+    away = (event.get("awayScore") or {}).get("current")
+    if isinstance(home, int) and isinstance(away, int):
+        return f"{home} - {away}"
+    return ""
+
+
+def sofascore_event_start(event):
+    timestamp = event.get("startTimestamp")
+    if not isinstance(timestamp, (int, float)):
+        raise ValueError("Sofascore maç saati okunamadı.")
+    return datetime.fromtimestamp(timestamp, TR_TZ)
+
+
+def sofascore_event_to_daily_match(event):
+    home_team = event.get("homeTeam") or {}
+    away_team = event.get("awayTeam") or {}
+    if not home_team.get("name") or not away_team.get("name"):
+        return None
+    start = sofascore_event_start(event)
+    tournament = event.get("tournament") or {}
+    country = ((tournament.get("category") or {}).get("name") or "").strip()
+    league = str(tournament.get("name") or "").strip()
+    match_status, status_label, is_live, is_finished = sofascore_event_state(event)
+    return {
+        "match_id": f"sf-{event.get('id')}",
+        "iddaa_event_id": "",
+        "home": str(home_team["name"]),
+        "away": str(away_team["name"]),
+        "home_logo": sofascore_team_logo(home_team),
+        "away_logo": sofascore_team_logo(away_team),
+        "score": sofascore_score(event),
+        "time": start.strftime("%H:%M"),
+        "date": start.strftime("%d.%m.%Y"),
+        "country": country,
+        "league": league,
+        "league_label": " · ".join(value for value in (country, league) if value),
+        "is_live": is_live,
+        "is_finished": is_finished,
+        "match_status": match_status,
+        "status_label": status_label,
+    }
+
+
+@ttl_cache(15, stale_ttl=300)
+def fetch_sofascore_daily_matches():
+    today = today_tr()
+    events = []
+    # Sofascore günü UTC'ye göre verir; Türkiye saatiyle bugünü yakalamak için dün + bugün çekilir.
+    for day in (today - timedelta(days=1), today):
+        try:
+            payload = sofascore_json(f"/sport/football/scheduled-events/{day.isoformat()}")
+        except (requests.RequestException, ValueError):
+            if day == today:
+                raise
+            continue
+        events.extend(payload.get("events") or [])
+
+    def importance(event):
+        tournament = event.get("tournament") or {}
+        return (
+            -(tournament.get("priority") or 0),
+            tournament.get("id") or 0,
+            event.get("startTimestamp") or 0,
+        )
+
+    seen = set()
+    matches = []
+    for event in sorted((e for e in events if isinstance(e, dict)), key=importance):
+        if event.get("id") in seen:
+            continue
+        seen.add(event.get("id"))
+        try:
+            match = sofascore_event_to_daily_match(event)
+        except ValueError:
+            continue
+        if match is None or match["date"] != today.strftime("%d.%m.%Y"):
+            continue
+        matches.append(match)
+    if not matches:
+        raise ValueError("Sofascore'dan bugünün maçları alınamadı.")
+    return matches
+
+
+def fetch_daily_matches():
+    """Önce Mackolik; hata verirse Sofascore."""
+    try:
+        return fetch_mackolik_live_and_upcoming_matches()
+    except (requests.RequestException, ValueError) as mackolik_error:
+        app.logger.warning("Mackolik maç listesi alınamadı, Sofascore deneniyor: %s", mackolik_error)
+        try:
+            return fetch_sofascore_daily_matches()
+        except (requests.RequestException, ValueError) as sofascore_error:
+            app.logger.warning("Sofascore maç listesi de alınamadı: %s", sofascore_error)
+            raise mackolik_error
+
+
+@ttl_cache(24 * 3600, stale_ttl=7 * 24 * 3600)
+def sofascore_find_team(slug, requested_name):
+    payload = sofascore_json("/search/all", q=requested_name)
+    candidates = []
+    for result in payload.get("results") or []:
+        if not isinstance(result, dict) or result.get("type") != "team":
+            continue
+        entity = result.get("entity") or {}
+        sport = (entity.get("sport") or {}).get("slug")
+        if entity.get("id") is None or not entity.get("name") or sport not in (None, "football"):
+            continue
+        candidates.append(entity)
+
+    for entity in candidates:
+        try:
+            if team_slug(entity["name"]) == slug:
+                return entity["id"], entity["name"]
+        except ValueError:
+            continue
+    raise ValueError(f"Sofascore'da “{requested_name}” takımı bulunamadı.")
+
+
+@ttl_cache(900, stale_ttl=24 * 3600)
+def sofascore_team_events(team_id):
+    events = []
+    for path in ("last/0", "last/1", "next/0"):
+        try:
+            payload = sofascore_json(f"/team/{team_id}/events/{path}")
+        except (requests.RequestException, ValueError):
+            if path == "last/0":
+                raise
+            continue
+        events.extend(event for event in payload.get("events") or [] if isinstance(event, dict))
+    unique = {event.get("id"): event for event in events}
+    return sorted(unique.values(), key=lambda event: event.get("startTimestamp") or 0)
+
+
+def fetch_sofascore_team_history(slug, requested_name):
+    """Mackolik geçmişiyle aynı biçimde: {tarih: [maçlar]}."""
+    team_id, _ = sofascore_find_team(slug, requested_name)
+    history = {}
+    for event in sofascore_team_events(team_id):
+        if (event.get("status") or {}).get("type") != "finished":
+            continue
+        score = sofascore_score(event)
+        home_team = event.get("homeTeam") or {}
+        away_team = event.get("awayTeam") or {}
+        if not score or not home_team.get("name") or not away_team.get("name"):
+            continue
+        match_date = sofascore_event_start(event).date()
+        # Kendi takımın adı Mackolik'teki yazımla eşleşsin diye istenen ad kullanılır.
+        home_name = requested_name if home_team.get("id") == team_id else home_team["name"]
+        away_name = requested_name if away_team.get("id") == team_id else away_team["name"]
+        history.setdefault(match_date, []).append(
+            {
+                "match_id": f"sf-{event.get('id')}",
+                "date": match_date,
+                "url": "",
+                "statistics_url": "",
+                "home": home_name,
+                "away": away_name,
+                "score": score,
+                "played": True,
+            }
+        )
+    if not history:
+        raise ValueError(f"Sofascore'da “{requested_name}” için oynanmış maç bulunamadı.")
+    return history
+
+
+def fetch_sofascore_team_fixtures(slug, requested_name):
+    team_id, actual_team_name = sofascore_find_team(slug, requested_name)
+    matches = []
+    upcoming_match = None
+    for event in sofascore_team_events(team_id):
+        home_team = event.get("homeTeam") or {}
+        away_team = event.get("awayTeam") or {}
+        if not home_team.get("name") or not away_team.get("name"):
+            continue
+        try:
+            start = sofascore_event_start(event)
+        except ValueError:
+            continue
+        match_status, _, _, is_finished = sofascore_event_state(event)
+        if match_status == "postponed":
+            continue
+        score = sofascore_score(event) if is_finished else ""
+        result = ""
+        if is_finished and score:
+            home_goals, away_goals = map(int, SCORE_GOALS_PATTERN.match(score).groups())
+            own, other = (home_goals, away_goals) if home_team.get("id") == team_id else (away_goals, home_goals)
+            result = "Galibiyet" if own > other else ("Berabere" if own == other else "Mağlubiyet")
+        home_ht = (event.get("homeScore") or {}).get("period1")
+        away_ht = (event.get("awayScore") or {}).get("period1")
+        tournament = event.get("tournament") or {}
+        slug_part = event.get("slug") or ""
+        custom_id = event.get("customId") or ""
+        match = {
+            "date": format_turkish_date(start.date()),
+            "time": start.strftime("%H:%M"),
+            "league": str(tournament.get("name") or ""),
+            "home": home_team["name"],
+            "home_logo": sofascore_team_logo(home_team),
+            "score": score if is_finished and score else "-",
+            "away": away_team["name"],
+            "away_logo": sofascore_team_logo(away_team),
+            "half_time": f"{home_ht} - {away_ht}" if isinstance(home_ht, int) and isinstance(away_ht, int) else "",
+            "result": result,
+            "url": (
+                f"https://www.sofascore.com/football/match/{slug_part}/{custom_id}#id:{event.get('id')}"
+                if slug_part and custom_id
+                else ""
+            ),
+            "played": bool(is_finished and score),
+            "statistics_url": "",
+            "statistics": [],
+            "statistics_error": False,
+        }
+        matches.append(match)
+        if upcoming_match is None and not match["played"] and start.date() >= today_tr():
+            upcoming_match = match
+
+    if not matches:
+        raise ValueError(f"Sofascore'da “{requested_name}” takımı için maç bulunamadı.")
+    return actual_team_name, matches, upcoming_match, fixture_stats(matches)
+
+
+def fixture_stats(matches):
+    return {
+        "wins": sum(match["played"] and match["result"] == "Galibiyet" for match in matches),
+        "draws": sum(match["played"] and match["result"] == "Berabere" for match in matches),
+        "losses": sum(match["played"] and match["result"] == "Mağlubiyet" for match in matches),
+    }
+
+
+def group_matches_by_league(matches, league_index=None):
+    """Maçları lige göre gruplar; ligler ve maçlar kaynaktaki (Mackolik) sırayı korur."""
+    groups = {}
+    for match in matches:
+        groups.setdefault(match["league_label"] or "Diğer", []).append(match)
+    league_index = league_index or {}
+    return [
+        {"label": label, "order": league_index.get(label, position), "matches": items}
+        for position, (label, items) in enumerate(groups.items())
+    ]
+
+
+def main_match_odds(markets):
+    """Satır içinde gösterilecek 1 / X / 2 oranları."""
+    three_way = [m for m in markets if len(m.get("options", [])) == 3]
+    preferred = next(
+        (m for m in three_way if "mac sonucu" in normalized_market_text(m.get("name", ""))),
+        None,
+    ) or next(
+        (
+            m
+            for m in three_way
+            if [normalized_market_text(o.get("name", "")) for o in m["options"]] in (["1", "x", "2"], ["1", "0", "2"])
+        ),
+        None,
+    )
+    if preferred is None:
+        return []
+    labels = ["1", "X", "2"]
+    return [{"label": label, "odd": option.get("odd", "—")} for label, option in zip(labels, preferred["options"])]
+
 
 
 @app.route("/api/live-matches")
 def live_matches_api():
     try:
-        matches = fetch_mackolik_live_and_upcoming_matches()
+        matches = fetch_daily_matches()
     except requests.RequestException as error:
         app.logger.warning("Canlı Mackolik verisi yenilenemedi: %s", error)
         return jsonify({"error": "Canlı maç verisi şu anda yenilenemiyor."}), 502
@@ -659,132 +1000,78 @@ def match_statistics_api():
     return response
 
 
-def fetch_team_fixtures(slug, requested_name, include_statistics=True):
-    response = requests.get(
-        SPORX_FIXTURE_URL.format(slug=slug),
-        headers={"User-Agent": "Mozilla/5.0 (compatible; MacSonuclari/1.0)"},
-        timeout=20,
-    )
-    if response.status_code == 404:
-        raise ValueError(f"Sporx'ta “{requested_name}” takımı için fikstür bulunamadı.")
-    response.raise_for_status()
-    response.encoding = response.apparent_encoding or "windows-1254"
-    soup = BeautifulSoup(response.text, "html.parser")
-    rows = soup.select("tr.fixture-match-row")
-
-    if not rows:
-        raise ValueError(f"Sporx'ta “{requested_name}” takımı için fikstür bulunamadı.")
-
-    matches = []
-    upcoming_match = None
+def fetch_mackolik_team_fixtures(slug, requested_name):
+    history = fetch_mackolik_team_matches(slug, requested_name)
     actual_team_name = requested_name
+    matches = []
+    for match_date in sorted(history):
+        for item in history[match_date]:
+            for candidate in (item["home"], item["away"]):
+                try:
+                    if team_slug(candidate) == slug:
+                        actual_team_name = candidate
+                except ValueError:
+                    continue
 
-    for row in rows:
-        home_element = row.select_one(".fixture-team-home .fixture-team-name")
-        away_element = row.select_one(".fixture-team-away .fixture-team-name")
-        if home_element is None or away_element is None:
-            continue
-
-        home = home_element.get_text(" ", strip=True)
-        away = away_element.get_text(" ", strip=True)
-        home_logo_element = row.select_one(".fixture-team-home .fixture-team-logo img")
-        away_logo_element = row.select_one(".fixture-team-away .fixture-team-logo img")
-        home_logo_source = (
-            (home_logo_element.get("src") or home_logo_element.get("data-src", "")) if home_logo_element else ""
-        )
-        away_logo_source = (
-            (away_logo_element.get("src") or away_logo_element.get("data-src", "")) if away_logo_element else ""
-        )
-        home_logo = urljoin(response.url, home_logo_source) if home_logo_source else ""
-        away_logo = urljoin(response.url, away_logo_source) if away_logo_source else ""
-        for candidate in (home, away):
-            try:
-                if team_slug(candidate) == slug:
-                    actual_team_name = candidate
-                    break
-            except ValueError:
-                continue
-
-        date_row = row.find_previous("tr", class_="fixture-date-row")
-        date_element = date_row.select_one(".fixture-date-heading strong") if date_row else None
-        league_element = row.select_one(".fixture-match-league")
-        time_element = row.select_one(".fixture-match-time")
-        score_element = row.select_one(".fixture-score")
-        half_time_element = row.select_one(".fixture-half-time")
-        result_element = row.select_one(".fixture-result-badge")
-        link = row.select_one("a.fixture-match")
-        score = score_element.get_text(" ", strip=True) if score_element else ""
-
-        played = bool(SCORE_PATTERN.fullmatch(score))
-        match = {
-            "date": date_element.get_text(" ", strip=True) if date_element else "",
-            "date_key": fixture_date_key(date_element.get_text(" ", strip=True)) if date_element else None,
-            "time": time_element.get_text(" ", strip=True) if time_element else "",
-            "league": league_element.get_text(" ", strip=True) if league_element else "",
-            "home": home,
-            "home_logo": home_logo,
-            "score": score if played else "-",
-            "away": away,
-            "away_logo": away_logo,
-            "half_time": half_time_element.get_text(" ", strip=True) if half_time_element else "",
-            "result": result_element.get_text(" ", strip=True) if result_element else "",
-            "url": link.get("href", "") if link else "",
-            "played": played,
-        }
-
-        matches.append(match)
-
-    matches.sort(key=lambda match: match["date_key"] or date.max)
-    upcoming_match = next((match for match in matches if not match["played"]), None)
+    for match_date in sorted(history):
+        for item in history[match_date]:
+            score = item["score"] if item["played"] else ""
+            result = ""
+            if score:
+                home_goals, away_goals = map(int, SCORE_GOALS_PATTERN.match(score).groups())
+                is_home = same_team_name(item["home"], actual_team_name)
+                own, other = (home_goals, away_goals) if is_home else (away_goals, home_goals)
+                result = "Galibiyet" if own > other else ("Berabere" if own == other else "Mağlubiyet")
+            matches.append(
+                {
+                    "date": format_turkish_date(match_date),
+                    "time": "",
+                    "league": "",
+                    "home": item["home"],
+                    "home_logo": "",
+                    "score": score or "-",
+                    "away": item["away"],
+                    "away_logo": "",
+                    "half_time": "",
+                    "result": result,
+                    "url": item["url"],
+                    "played": bool(score),
+                    "statistics_url": item["statistics_url"] if item["played"] else "",
+                    "statistics": [],
+                    "statistics_error": False,
+                    "_date": match_date,
+                }
+            )
 
     if not matches:
-        raise ValueError(f"“{requested_name}” takımı için fikstürde maç bulunamadı.")
+        raise ValueError(f"Mackolik'te “{requested_name}” takımı için maç bulunamadı.")
 
-    played_matches = [match for match in matches if match["played"]]
-    if include_statistics:
-        try:
-            mackolik_matches = fetch_mackolik_team_matches(slug, requested_name)
-            for match in played_matches:
-                match["statistics"] = []
-                match["statistics_error"] = False
-                match_date = match["date_key"]
-                candidates = mackolik_matches.get(match_date, [])
-                if not candidates:
-                    continue
-
-                candidate = next(
-                    (
-                        item
-                        for item in candidates
-                        if same_team_name(item["home"], match["home"])
-                        and same_team_name(item["away"], match["away"])
-                    ),
-                    candidates[0] if len(candidates) == 1 else None,
-                )
-                if candidate is None:
-                    continue
-
-                match["statistics_url"] = candidate["statistics_url"]
-
-        except (ValueError, requests.RequestException) as error:
-            app.logger.warning(
-                "Mackolik takım fikstürü alınamadı (%s): %s",
-                requested_name,
-                error,
-            )
-            for match in played_matches:
-                match["statistics"] = []
-                match["statistics_error"] = True
-
+    today = today_tr()
+    upcoming_match = next((m for m in matches if not m["played"] and m["_date"] >= today), None)
     for match in matches:
-        match.pop("date_key")
+        match.pop("_date")
+    return actual_team_name, matches, upcoming_match, fixture_stats(matches)
 
-    stats = {
-        "wins": sum(match["played"] and match["result"] == "Galibiyet" for match in matches),
-        "draws": sum(match["played"] and match["result"] == "Berabere" for match in matches),
-        "losses": sum(match["played"] and match["result"] == "Mağlubiyet" for match in matches),
-    }
-    return actual_team_name, matches, upcoming_match, stats
+
+def fetch_team_fixtures(slug, requested_name, include_statistics=True):
+    """Önce Mackolik; hata verirse Sofascore."""
+    try:
+        return fetch_mackolik_team_fixtures(slug, requested_name)
+    except (requests.RequestException, ValueError) as mackolik_error:
+        app.logger.warning(
+            "Mackolik takım fikstürü alınamadı (%s): %s. Sofascore deneniyor.",
+            requested_name,
+            mackolik_error,
+        )
+        try:
+            return fetch_sofascore_team_fixtures(slug, requested_name)
+        except (requests.RequestException, ValueError) as sofascore_error:
+            app.logger.warning("Sofascore takım fikstürü de alınamadı (%s): %s", requested_name, sofascore_error)
+            if isinstance(sofascore_error, requests.RequestException):
+                raise sofascore_error
+            if isinstance(mackolik_error, requests.RequestException):
+                raise mackolik_error
+            raise ValueError(f"“{requested_name}” takımı Mackolik ve Sofascore'da bulunamadı.")
 
 
 def team_goal_profile(team_name, matches):
@@ -1248,6 +1535,23 @@ def recommend_iddaa_bet(
     }
 
 
+def fetch_team_history(slug, requested_name):
+    """Önce Mackolik; hata verirse Sofascore."""
+    try:
+        return fetch_mackolik_team_matches(slug, requested_name)
+    except (requests.RequestException, ValueError) as mackolik_error:
+        app.logger.warning(
+            "Mackolik takım geçmişi alınamadı (%s): %s. Sofascore deneniyor.",
+            requested_name,
+            mackolik_error,
+        )
+        try:
+            return fetch_sofascore_team_history(slug, requested_name)
+        except (requests.RequestException, ValueError) as sofascore_error:
+            app.logger.warning("Sofascore takım geçmişi de alınamadı (%s): %s", requested_name, sofascore_error)
+            raise mackolik_error
+
+
 def analyze_mackolik_fixture(match):
     if not match.get("iddaa_event_id"):
         raise ValueError("Bu maç iddaa.com bahis bülteniyle eşleştirilemedi.")
@@ -1263,8 +1567,8 @@ def analyze_mackolik_fixture(match):
     if home_slug == away_slug:
         raise ValueError("Aynı takım eşleşmesi için analiz oluşturulamıyor.")
 
-    home_history = fetch_mackolik_team_matches(home_slug, match["home"])
-    away_history = fetch_mackolik_team_matches(away_slug, match["away"])
+    home_history = fetch_team_history(home_slug, match["home"])
+    away_history = fetch_team_history(away_slug, match["away"])
     markets_by_id = fetch_iddaa_match_markets([match["iddaa_event_id"]])
     markets = markets_by_id.get(match["iddaa_event_id"], [])
     if not markets:
@@ -1347,7 +1651,7 @@ def iddaa_bot():
         prediction=prediction,
         markets=markets,
         selected_match_id=selected_match_id,
-        today=date.today().strftime("%d.%m.%Y"),
+        today=today_tr().strftime("%d.%m.%Y"),
     )
 
 
@@ -1383,15 +1687,30 @@ def index():
                         iddaa_markets.get(match["iddaa_event_id"], [])
                     )
 
+        league_index = {}
+        for position, match in enumerate(matches):
+            match["order"] = position
+            match["league_label"] = match["league_label"] or "Diğer"
+            league_index.setdefault(match["league_label"], len(league_index))
+            match["main_odds"] = main_match_odds(iddaa_markets.get(match["iddaa_event_id"], []))
+        upcoming_all = [m for m in matches if m["match_status"] in ("upcoming", "postponed")]
+        live_all = [m for m in matches if m["is_live"]]
+        finished_all = [m for m in matches if m["is_finished"]]
         return render_template(
             "live.html",
+            groups={
+                "live": group_matches_by_league(live_all, league_index),
+                "upcoming": group_matches_by_league(upcoming_all, league_index),
+                "finished": group_matches_by_league(finished_all, league_index),
+            },
             matches=matches,
+            league_order=league_index,
             live_matches=[match for match in matches if match["is_live"]],
             finished_matches=[match for match in matches if match["is_finished"]],
             upcoming_matches=[
                 match for match in matches if match["match_status"] in ("upcoming", "postponed")
             ],
-            today=date.today().strftime("%d.%m.%Y"),
+            today=today_tr().strftime("%d.%m.%Y"),
             error=live_error,
             iddaa_markets=iddaa_markets,
             odds_error=odds_error,
@@ -1423,7 +1742,7 @@ def index():
             prediction_error=None,
         ), 404
     except requests.RequestException:
-        app.logger.exception("Sporx takım fikstürü alınamadı.")
+        app.logger.exception("Takım fikstürü alınamadı.")
         return render_template(
             "index.html",
             team_input=team_input,
@@ -1433,7 +1752,7 @@ def index():
             matches=[],
             upcoming_match=None,
             stats={"wins": 0, "draws": 0, "losses": 0},
-            error="Sporx sayfasına şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin.",
+            error="Mackolik ve Sofascore’a şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin.",
             comparison_home_input=comparison_home_input,
             comparison_away_input=comparison_away_input,
             prediction=None,
