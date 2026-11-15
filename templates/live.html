@@ -854,7 +854,7 @@
                     return `<section class="lu-team"><div class="lu-title"><span>${esc(team.name)}</span><span>${esc(team.formation)}</span></div><div class="lu-pitch">${rows.length ? rows.map((row) => `<div class="lu-row">${row.map(playerHtml).join("")}</div>`).join("") : '<p class="d-note">İlk 11 henüz mevcut değil.</p>'}</div>${bench.length ? `<p class="lu-bench-title">Yedekler</p><div class="lu-bench">${bench.map(playerHtml).join("")}</div>` : ""}</section>`;
                 }).join("");
                 const stamp = data.updated_at ? new Date(data.updated_at).toLocaleTimeString("tr-TR") : "";
-                return `<p class="d-note">${esc(labels[data.mode])} · ${data.confirmed ? "Resmî kadro" : "Muhtemel kadro"}</p>${data.rating_message ? `<p class="d-note">${esc(data.rating_message)}</p>` : ""}${teams}<p class="d-source">Kadro: ${esc(data.source || "Sofascore")} · Puan: ${data.rating_source ? esc(data.rating_source) : "mevcut değil"}${stamp ? ` · Güncelleme: ${esc(stamp)}` : ""}</p>`;
+                return `<p class="d-note">${esc(labels[data.mode])} · ${data.confirmed ? "Resmî kadro" : "Muhtemel kadro"}</p>${teams}${stamp ? `<p class="d-source">Güncelleme: ${esc(stamp)}</p>` : ""}`;
             }
 
             function detailSourceHtml(data) {
@@ -928,7 +928,11 @@
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const data = await response.json();
                     if (detailState !== state) return;
-                    if (!data.available) throw new Error(data.message || 'Veri alınamadı');
+                    if (!data.available && state[kind]?.available) {
+                        state[kind] = { ...state[kind], stale: true };
+                        renderDetailBody();
+                        return;
+                    }
                     state[kind] = data;
                     state[kind].stale = false;
                 } catch (error) {

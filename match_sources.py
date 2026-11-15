@@ -52,6 +52,7 @@ def daily_matches(payload, sport, day):
                         'score': f'{hs} - {aws}' if hs.isdigit() and aws.isdigit() else '',
                         'is_live': live, 'is_finished': finished, 'match_status': state, 'status_label': str(label),
                         'source': 'Maçkolik', 'source_updated_at': event.get('lastUpdated'),
+                        'home_source_id': home['id'], 'away_source_id': away['id'],
                         'mackolik_url': f'https://www.mackolik.com{prefix}/mac/{slug}/{match_id}'})
     return matches
 

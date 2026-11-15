@@ -22,6 +22,7 @@ from werkzeug.serving import make_server
 from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
+from match_history import parse_form
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
@@ -3050,10 +3051,37 @@ def fetch_mackolik_lineups(match_id, day, kickoff, code):
     return mackolik_fetch_lineups(match, mackolik_get, mackolik_headers())
 
 
+@ttl_cache(120, stale_ttl=0)
+def fetch_mackolik_form(sport, url, match_id, day, hour, home, away, home_id, away_id):
+    parsed = urlparse(url)
+    prefix = '/basketbol' if sport == 'basketball' else ''
+    if parsed.scheme != 'https' or parsed.netloc != 'www.mackolik.com' or not re.fullmatch(
+            re.escape(prefix) + r'/mac/[^/]+/' + re.escape(match_id), parsed.path):
+        raise ValueError('Geçersiz maç adresi.')
+    tab = 'form' if sport == 'basketball' else 'karsilastirma'
+    address = url.rsplit('/', 1)[0] + '/' + tab + '/' + match_id
+    response = mackolik_get(address, attempts=1, headers=mackolik_headers(), timeout=(3.05, 10))
+    response.raise_for_status()
+    kickoff = datetime.strptime(day + ' ' + hour, '%d.%m.%Y %H:%M').replace(tzinfo=TR_TZ)
+    return parse_form(response.text, {'home': home, 'away': away, 'home_source_id': home_id,
+                                      'away_source_id': away_id}, sport, kickoff)
+
+
 @app.route("/api/match/<sport>/<path:match_id>/form")
 def match_form_api(sport, match_id):
+    if sport not in SPORT_TYPES:
+        return jsonify({'available': False, 'message': 'Maç bulunamadı.'}), 404
+    try:
+        current = lookup_match(sport, match_id)
+        if current and current.get('mackolik_url'):
+            return jsonify(fetch_mackolik_form(sport, current['mackolik_url'], str(current['match_id']),
+                                              current['date'], current.get('time') or '00:00',
+                                              current['home'], current['away'],
+                                              current.get('home_source_id', ''), current.get('away_source_id', '')))
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        app.logger.warning('Maçkolik maç geçmişi alınamadı: %s', match_id)
     if sport != "football":
-        return jsonify({"available": False, "message": "Form ve karşılaşma geçmişi yalnızca futbol için hesaplanır."}), 200
+        return jsonify({"available": False, "message": "Maç geçmişi henüz mevcut değil."}), 200
     try:
         match = lookup_match(sport, match_id)
         if match is None:
