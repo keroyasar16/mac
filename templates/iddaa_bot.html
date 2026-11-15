@@ -99,7 +99,7 @@
                             {% endif %}
                             {% for match in matches %}
                                 <option value="{{ match.match_id }}" {% if selected_match_id == match.match_id %}selected{% endif %}>
-                                    {{ match.time }} · {{ match.home }} - {{ match.away }} · {{ match.league }}
+                                    {{ match.time }} · {{ match.home }} - {{ match.away }} · {{ match.league }}{{ ' · oran yok' if match.odds_missing }}
                                 </option>
                             {% endfor %}
                         </select>
@@ -136,15 +136,19 @@
                         <h2>{{ prediction.recommended.market }}</h2>
                         <div class="recommendation-pick">
                             <strong>{{ prediction.recommended.option }}</strong>
-                            <span class="odds-chip">iddaa oranı {{ prediction.recommended.odd }}</span>
+                            <span class="odds-chip">{{ 'adil oran (model) ' if prediction.odds_estimated else 'iddaa oranı ' }}{{ prediction.recommended.odd }}</span>
                         </div>
                         <div class="probability">
                             <strong>%{{ prediction.recommended.probability }}</strong>
                             <span>model olasılığı</span>
                         </div>
                         <div class="recommendation-meta">
-                            <span>Oranın ima ettiği olasılık: %{{ prediction.recommended.implied_probability }}</span>
-                            <span>Model beklenen getirisi: %{{ prediction.recommended.edge }}</span>
+                            {% if prediction.odds_estimated %}
+                                <span>iddaa.com bu maç için oran vermiyor; oran, modelin adil oranıdır</span>
+                            {% else %}
+                                <span>Oranın ima ettiği olasılık: %{{ prediction.recommended.implied_probability }}</span>
+                                <span>Model beklenen getirisi: %{{ prediction.recommended.edge }}</span>
+                            {% endif %}
                             <span>Beklenen gol: {{ prediction.home_expected_goals }} – {{ prediction.away_expected_goals }}</span>
                         </div>
                     </div>
@@ -232,9 +236,9 @@
                                     <tr>
                                         <td>{{ option.market }}</td>
                                         <td>{{ option.option }}</td>
-                                        <td>{{ option.odd }}</td>
+                                        <td>{{ option.odd }}{{ ' (adil)' if prediction.odds_estimated }}</td>
                                         <td><strong>%{{ option.probability }}</strong></td>
-                                        <td>%{{ option.edge }}</td>
+                                        <td>{{ '—' if prediction.odds_estimated else '%' ~ option.edge }}</td>
                                     </tr>
                                 {% endfor %}
                             </tbody>

@@ -465,6 +465,61 @@ def fetch_iddaa_match_markets(event_ids, fixtures=None):
     )
 
 
+# iddaa liste servisi bazı maçlar için bahis listesini boş verir. Tek maç uç noktası doğrulanamadığı için
+# adaylar denenir; ortam değişkeniyle (virgülle ayrılmış, {id} içeren adresler) değiştirilebilir.
+IDDAA_EVENT_DETAIL_URLS = [
+    template.strip()
+    for template in os.environ.get(
+        "IDDAA_EVENT_DETAIL_URLS",
+        f"{IDDAA_EVENTS_URL}/{{id}},https://sportsbookv2.iddaa.com/sportsbook/event/{{id}}",
+    ).split(",")
+    if template.strip()
+]
+
+
+def find_iddaa_event_in_payload(payload, event_id):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    candidates = []
+    if isinstance(data, dict):
+        if isinstance(data.get("events"), list):
+            candidates.extend(data["events"])
+        if isinstance(data.get("event"), dict):
+            candidates.append(data["event"])
+        if "m" in data:
+            candidates.append(data)
+    elif isinstance(data, list):
+        candidates.extend(data)
+    with_markets = [c for c in candidates if isinstance(c, dict) and isinstance(c.get("m"), list) and c["m"]]
+    for candidate in with_markets:
+        if str(candidate.get("i")) == str(event_id):
+            return candidate
+    return with_markets[0] if len(with_markets) == 1 and with_markets[0].get("i") in (None, "") else None
+
+
+@ttl_cache(300, stale_ttl=300)
+def fetch_iddaa_event_markets(event_id):
+    """Liste servisi bahisleri vermediğinde maçın oranlarını tek maç uç noktalarından almayı dener."""
+    try:
+        market_config = fetch_iddaa_market_config()
+    except (requests.RequestException, ValueError):
+        return []
+    for template in IDDAA_EVENT_DETAIL_URLS:
+        url = template.replace("{id}", str(event_id))
+        try:
+            response = mackolik_get(url, attempts=1, headers=iddaa_headers(), timeout=15)
+            if response.status_code != 200:
+                continue
+            event = find_iddaa_event_in_payload(response.json(), event_id)
+        except (requests.RequestException, ValueError):
+            continue
+        if event is None:
+            continue
+        markets = normalize_iddaa_match_markets([event], [event_id], [], market_config).get(str(event_id), [])
+        if has_open_iddaa_option(markets):
+            return markets
+    return []
+
+
 def fetch_daily_matches_and_markets():
     with ThreadPoolExecutor(max_workers=4) as executor:
         matches_future = executor.submit(fetch_daily_matches)
@@ -974,6 +1029,26 @@ def iddaa_debug_api():
                 key: (value if key != "o" else value[:3] if isinstance(value, list) else value)
                 for key, value in first.items()
             }
+    if request.args.get("probe") and event_id:
+        probes = []
+        for template in IDDAA_EVENT_DETAIL_URLS:
+            url = template.replace("{id}", event_id)
+            try:
+                response = mackolik_get(url, attempts=1, headers=iddaa_headers(), timeout=15)
+                entry = {"url": url, "status": response.status_code}
+                try:
+                    body = response.json()
+                    data = body.get("data") if isinstance(body, dict) else None
+                    entry["top_keys"] = sorted(body.keys()) if isinstance(body, dict) else type(body).__name__
+                    entry["data_type"] = type(data).__name__
+                    entry["data_keys"] = sorted(data.keys())[:20] if isinstance(data, dict) else None
+                    entry["has_markets"] = find_iddaa_event_in_payload(body, event_id) is not None
+                except ValueError:
+                    entry["body_start"] = (response.text or "")[:150]
+            except requests.RequestException as error:
+                entry = {"url": url, "error": str(error)[:150]}
+            probes.append(entry)
+        result["detail_endpoint_probe"] = probes
     if team:
         result["feed_events_with_team"] = [
             {"i": e.get("i"), "hn": e.get("hn"), "an": e.get("an"), "d": e.get("d"), "markets": len(e.get("m") or [])}
@@ -1647,6 +1722,16 @@ def choose_sensible_pick(candidates):
     return max(fallback, key=lambda c: c["probability"]), "En yüksek model olasılığı; dengeli bir seçenek bulunamadı"
 
 
+MODEL_ONLY_MARKETS = [
+    {"name": "Maç Sonucu", "options": [{"name": "1", "odd": "2,00"}, {"name": "0", "odd": "2,00"}, {"name": "2", "odd": "2,00"}]},
+    {"name": "Çifte Şans", "options": [{"name": "1-0", "odd": "2,00"}, {"name": "1-2", "odd": "2,00"}, {"name": "0-2", "odd": "2,00"}]},
+    {"name": "Alt/Üst 1.5", "options": [{"name": "Alt", "odd": "2,00"}, {"name": "Üst", "odd": "2,00"}]},
+    {"name": "Alt/Üst 2.5", "options": [{"name": "Alt", "odd": "2,00"}, {"name": "Üst", "odd": "2,00"}]},
+    {"name": "Alt/Üst 3.5", "options": [{"name": "Alt", "odd": "2,00"}, {"name": "Üst", "odd": "2,00"}]},
+    {"name": "Karşılıklı Gol", "options": [{"name": "Var", "odd": "2,00"}, {"name": "Yok", "odd": "2,00"}]},
+]
+
+
 def recommend_iddaa_bet(
     home_team,
     away_team,
@@ -1720,6 +1805,9 @@ def recommend_iddaa_bet(
         away_expected_goals,
         multiplier=0.45,
     )
+    odds_estimated = not markets
+    if odds_estimated:
+        markets = MODEL_ONLY_MARKETS
     candidates = []
     for market in markets:
         for option in market.get("options", []):
@@ -1735,6 +1823,23 @@ def recommend_iddaa_bet(
             except (AttributeError, ValueError):
                 continue
             if probability is None or odd <= 1:
+                continue
+
+            if odds_estimated:
+                # iddaa.com oran vermiyor: oran yerine modelin adil oranı kullanılır, değer avantajı hesaplanmaz.
+                if probability <= 0.005:
+                    continue
+                odd = max(1.01, 1 / probability)
+                candidates.append(
+                    {
+                        "market": market["name"],
+                        "option": option["name"],
+                        "odd": f"{odd:.2f}".replace(".", ","),
+                        "probability": round(probability * 100, 1),
+                        "implied_probability": round(probability * 100, 1),
+                        "edge": 0.0,
+                    }
+                )
                 continue
 
             candidates.append(
@@ -1780,6 +1885,7 @@ def recommend_iddaa_bet(
         "home_expected_goals": round(home_expected_goals, 2),
         "away_expected_goals": round(away_expected_goals, 2),
         "full_time_scores": full_time_scores,
+        "odds_estimated": odds_estimated,
         "recommended": recommended,
         "recommendation_type": recommendation_type,
         "alternatives": alternatives,
@@ -1826,8 +1932,10 @@ def analyze_mackolik_fixture(match):
     away_history = fetch_team_history(away_slug, match["away"], match.get("away_id"))
     markets_by_id = fetch_iddaa_match_markets([match["iddaa_event_id"]])
     markets = markets_by_id.get(match["iddaa_event_id"], [])
-    if not markets:
-        raise ValueError("iddaa.com’da bu maç için açık bahis seçeneği bulunamadı.")
+    if not has_open_iddaa_option(markets):
+        markets = fetch_iddaa_event_markets(match["iddaa_event_id"])
+    if not has_open_iddaa_option(markets):
+        markets = []  # oran alınamadı: analiz modelin adil oranlarıyla yapılır
 
     prediction = recommend_iddaa_bet(
         match["home"],
@@ -1978,8 +2086,10 @@ def build_chat_reply(prediction, markets, message):
             return {
                 "reply": (
                     f"{home} – {away} için modelin en dengeli seçimi: {pick['market']} → {pick['option']} "
-                    f"(oran {pick['odd']}, model olasılığı {_format_percent(pick['probability'])}, "
-                    f"modelin beklenen getirisi {_format_percent(pick['edge'])}).\n"
+                    f"({'adil oran' if prediction.get('odds_estimated') else 'oran'} {pick['odd']}, "
+                    f"model olasılığı {_format_percent(pick['probability'])}"
+                    + ("" if prediction.get("odds_estimated") else f", modelin beklenen getirisi {_format_percent(pick['edge'])}")
+                    + ").\n"
                     f"Beklenen gol {home_xg} – {away_xg}. Kendi kombinasyonunu da sorabilirsin; "
                     "ör. “MS1 + KG Var mantıklı mı?”"
                 ),
@@ -2006,7 +2116,8 @@ def build_chat_reply(prediction, markets, message):
     p = joint * 100
     fair_odd = 1 / joint if joint > 0 else None
 
-    listed = listed_odd_for(markets, scores, joint) if joint > 0 else None
+    odds_estimated = bool(prediction.get("odds_estimated"))
+    listed = None if odds_estimated else (listed_odd_for(markets, scores, joint) if joint > 0 else None)
     edge = (joint * listed["odd"] - 1) * 100 if listed else None
 
     lines = [f"{home} – {away} · {label}"]
@@ -2062,6 +2173,8 @@ def build_chat_reply(prediction, markets, message):
             f"(oranın ima ettiği olasılık {_format_percent(100 / listed['odd'])}). "
             f"Modelin beklenen getirisi {_format_percent(edge)}."
         )
+    elif odds_estimated:
+        lines.append("iddaa.com bu maç için oran vermediğinden oran karşılaştırması yapılamadı; yalnızca model olasılığı ve adil oran var.")
     else:
         lines.append("Bu bahsin iddaa.com’da birebir açık bir karşılığı bulunamadı; oran karşılaştırması yapılamadı.")
 
@@ -2142,14 +2255,6 @@ def iddaa_bot():
         if odds_error is not None:
             raise odds_error
         matches = []
-        try:
-            feed_event_ids = {
-                str(event.get("i"))
-                for event in merge_iddaa_events(fetch_iddaa_events(), safe_iddaa_live_events())[0]
-                if isinstance(event, dict)
-            }
-        except (requests.RequestException, ValueError):
-            feed_event_ids = set()
         for match in daily_matches:
             event_markets = iddaa_markets.get(match["iddaa_event_id"], [])
             if match["match_status"] == "live":
@@ -2160,17 +2265,8 @@ def iddaa_bot():
                 reason = "Maç ertelendi."
             elif not match.get("iddaa_event_id"):
                 reason = "iddaa.com bülteninde bu maçla eşleşen karşılaşma bulunamadı."
-            elif match["iddaa_event_id"] not in feed_event_ids:
-                reason = (
-                    f"iddaa.com maç kodu {match['iddaa_event_id']} bülten servisinde (events) hiç yok; "
-                    "servis bu maçı bu listede vermiyor ya da boş döndü. Tekrar denemek için sayfayı yenile."
-                )
-            elif not event_markets:
-                reason = f"Maç kodu {match['iddaa_event_id']} serviste var ama bahis (oran) listesi boş geliyor."
-            elif not has_open_iddaa_option(event_markets):
-                reason = "Maç serviste var ama tüm oranlar kapalı / okunamadı."
             else:
-                matches.append(match)
+                matches.append({**match, "odds_missing": not has_open_iddaa_option(event_markets)})
                 continue
             hidden_matches.append({**match, "hidden_reason": reason})
     except requests.RequestException as error:
