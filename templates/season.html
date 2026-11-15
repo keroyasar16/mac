@@ -15,6 +15,7 @@
 <main class="page"><div class="season-wrap"><section class="card">
 <div class="season-heading"><h1>{{ team_name }}</h1><span class="chip accent">Sezon fikstürü</span>
 {% if season %}<span class="chip">{{ season.results|length }} maç</span><span class="chip">{{ season.summary.wins }}G · {{ season.summary.draws }}B · {{ season.summary.losses }}M</span>{% endif %}</div>
+{% include '_team_tabs.html' %}
 {% if error %}<p class="message">{{ error }}</p>{% else %}
 <nav class="season-filter" aria-label="Fikstür filtresi"><button data-filter="all" aria-pressed="true">Tüm sezon</button><button data-filter="played" aria-pressed="false">Oynanan</button><button data-filter="upcoming" aria-pressed="false">Oynanacak</button></nav>
 <div class="season-list">

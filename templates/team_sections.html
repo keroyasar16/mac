@@ -1,0 +1,28 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ team_name }} | goalcheck</title>{% include '_theme.html' %}
+<style>.team-section-wrap{max-width:1050px;margin:auto}.team-section-title{padding:22px;margin:0}.team-section-table{overflow:auto;padding:0 16px 16px}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:left}th{font-size:12px;color:var(--muted)}.player-photo{width:35px;height:35px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:10px;background:var(--card-2)}tr.highlight{background:var(--accent-soft);font-weight:700}.transfer-title{padding:18px 28px 0}.section-empty{padding:24px;color:var(--muted)}</style>
+</head><body>{% set active_page='matches' %}{% include '_header.html' %}
+<main class="page"><section class="card team-section-wrap"><h1 class="team-section-title">{{ team_name }}</h1>{% include '_team_tabs.html' %}
+{% if section_error %}<p class="section-empty">Bilgiler şu anda yüklenemedi.</p>
+{% elif tab == 'kadro' %}
+{% if content %}<p style="padding:0 28px;color:var(--muted)">{{ content|length }} oyuncu</p><div class="team-section-table"><table><thead><tr><th>No</th><th>Oyuncu</th><th>Pozisyon</th><th>Yaş</th><th>Maç</th></tr></thead><tbody>
+{% for p in content %}<tr><td>{{ p.number or '—' }}</td><td>{% if p.photo %}<img class="player-photo" src="{{ p.photo }}" alt="" loading="lazy">{% endif %}{{ p.name }}</td><td>{{ p.position or '—' }}</td><td>{{ p.age or '—' }}</td><td>{{ p.games or '—' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="section-empty">Kadro henüz paylaşılmadı.</p>{% endif %}
+{% elif tab == 'puan-durumu' %}
+{% for table in content %}<div class="team-section-table"><table><thead><tr>{% for h in table.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead><tbody>{% for row in table.rows %}<tr class="{{ 'highlight' if row.highlight }}">{% for cell in row.cells %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% else %}<p class="section-empty">Puan durumu henüz paylaşılmadı.</p>{% endfor %}
+{% else %}
+{% for group in content %}<h2 class="transfer-title">{{ group.name }}</h2><div class="team-section-table"><table><thead><tr><th>Oyuncu</th><th>Pozisyon</th><th>Yaş</th><th>Takım</th><th>Bedel</th><th>Tür</th></tr></thead><tbody>{% for p in group.rows %}<tr><td>{{ p.name }}</td><td>{{ p.position or '—' }}</td><td>{{ p.age or '—' }}</td><td>{{ p.team or '—' }}</td><td>{{ p.fee or '—' }}</td><td>{{ p.contract or '—' }}</td></tr>{% else %}<tr><td colspan="6">Kayıt bulunamadı.</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="section-empty">Transfer bilgisi henüz paylaşılmadı.</p>{% endfor %}
+{% endif %}</section></main>
+<script>
+let sectionUpdating=false;
+async function refreshTeamSection(){
+ if(sectionUpdating||document.hidden)return;sectionUpdating=true;
+ try{const response=await fetch(window.location.href,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw new Error('unavailable');const html=await response.text();
+ const next=new DOMParser().parseFromString(html,'text/html').querySelector('.team-section-wrap');
+ const current=document.querySelector('.team-section-wrap');if(next&&current)current.replaceChildren(...next.childNodes);
+ }catch{}finally{sectionUpdating=false;}
+}
+setInterval(refreshTeamSection,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTeamSection();});
+</script></body></html>

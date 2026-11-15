@@ -1,0 +1,5 @@
+<style>.team-sections-nav{display:flex;gap:5px;padding:12px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);flex-wrap:wrap}.team-section-link{padding:10px 16px;border-radius:8px;text-decoration:none;color:var(--muted);font-weight:700}.team-section-link[aria-current=page]{background:var(--accent-soft);color:var(--text)}</style>
+<nav class="team-sections-nav" aria-label="Takım bölümleri">
+{% for key,label in [('fikstur','Fikstür'),('kadro','Kadro'),('puan-durumu','Puan durumu'),('transferler','Transferler')] %}
+<a class="team-section-link" href="{{ request.path }}?sport={{ sport }}&team_id={{ source_id or '' }}&tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}</nav>

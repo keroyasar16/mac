@@ -25,6 +25,7 @@ from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_d
 from match_history import parse_form
 from bot_analysis import basketball_prediction, squad_context, top_scores
 from season_fixtures import parse_season
+from team_sections import parse_squad, parse_transfers, parse_standings
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
@@ -1261,13 +1262,28 @@ def favorite_history_day(sport, day):
     return archived_favorite_day(sport, day)
 
 
+def selected_match_day():
+    raw = request.args.get('date', '').strip()
+    try:
+        return date.fromisoformat(raw) if raw else today_tr()
+    except ValueError:
+        return today_tr()
+
+
+def matches_for_day(sport, day):
+    if day == today_tr():
+        return fetch_daily_matches(sport)
+    return favorite_history_day(sport, day)
+
+
 @app.route("/api/live-matches", methods=['GET', 'POST'])
 def live_matches_api():
     sport = request.args.get("sport", "football")
     if sport not in SPORT_TYPES:
         return jsonify({"error": "Geçersiz spor."}), 400
+    day_selected = selected_match_day()
     try:
-        matches = fetch_daily_matches(sport)
+        matches = matches_for_day(sport, day_selected)
     except requests.RequestException as error:
         app.logger.warning("Canlı Mackolik verisi yenilenemedi: %s", error)
         return jsonify({"error": "Canlı maç verisi şu anda yenilenemiyor."}), 502
@@ -1276,6 +1292,13 @@ def live_matches_api():
         return jsonify({"error": "Canlı maç verisi şu anda okunamıyor."}), 502
 
     favorite_matches = list(matches)
+    if day_selected != today_tr():
+        try:
+            current = fetch_daily_matches(sport)
+            known = {str(m['match_id']) for m in current}
+            favorite_matches = current + [m for m in favorite_matches if str(m['match_id']) not in known]
+        except (requests.RequestException, ValueError):
+            pass
     body = request.get_json(silent=True) or {} if request.method == 'POST' else {}
     saved = body.get('favorites', []) if isinstance(body, dict) else []
     if isinstance(saved, list):
@@ -1317,7 +1340,7 @@ def live_matches_api():
     response = jsonify(
         {
             "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "day": today_tr().strftime('%d.%m.%Y'),
+            "day": day_selected.strftime('%d.%m.%Y'),
             "matches": matches,
             "favorite_matches": favorite_matches,
         }
@@ -2853,8 +2876,12 @@ def featured_matches(matches, limit=14):
 def render_matches_page(sport):
     source_name = "Mackolik" if sport == "football" else "Sofascore"
     live_error = None
+    selected_day = selected_match_day()
     try:
-        matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets(sport)
+        if selected_day == today_tr():
+            matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets(sport)
+        else:
+            matches, iddaa_markets, odds_error = list(matches_for_day(sport, selected_day)), {}, None
     except requests.RequestException:
         app.logger.exception("%s maç verisi alınamadı.", source_name)
         matches, iddaa_markets, odds_error = [], {}, None
@@ -2878,7 +2905,7 @@ def render_matches_page(sport):
     sport_type = SPORT_TYPES[sport]
     live_feed_ids = {
         str(event.get("i"))
-        for event in safe_iddaa_live_events(sport_type)
+        for event in (safe_iddaa_live_events(sport_type) if selected_day == today_tr() else [])
         if isinstance(event, dict) and event.get("i") is not None
     }
     league_index = {}
@@ -2924,7 +2951,9 @@ def render_matches_page(sport):
         featured=featured,
         filter_label=filter_label,
         league_order=league_index,
-        today=today_tr().strftime("%d.%m.%Y"),
+        today=selected_day.strftime("%d.%m.%Y"),
+        selected_date=selected_day.isoformat(),
+        is_today=selected_day == today_tr(),
         error=live_error,
         iddaa_markets=iddaa_markets,
         odds_error=odds_error,
@@ -2964,7 +2993,7 @@ def match_kickoff(match):
 
 
 def lookup_match(sport, match_id):
-    return next((m for m in fetch_daily_matches(sport) if m["match_id"] == match_id), None)
+    return next((m for m in matches_for_day(sport, selected_match_day()) if m["match_id"] == match_id), None)
 
 
 def find_sofascore_event(match, sport):
@@ -3285,17 +3314,61 @@ def team_page(team_name):
         except (requests.RequestException, ValueError):
             source_id = ''
     if sport in SPORT_TYPES and re.fullmatch(r'[a-z0-9]+', source_id):
+        tab = request.args.get('tab', 'fikstur')
+        if tab in ('kadro', 'puan-durumu', 'transferler'):
+            section_error = False
+            try:
+                content = fetch_team_section(sport, source_id, team_name, tab)
+            except (requests.RequestException, ValueError):
+                content = []
+                section_error = True
+            return render_template('team_sections.html', team_name=team_name, source_id=source_id,
+                                   sport=sport, current_sport=sport, tab=tab, content=content, section_error=section_error)
         try:
             season = fetch_team_season(sport, source_id, team_name)
             return render_template('season.html', season=season, error=None, sport=sport,
-                                   team_name=team_name, current_sport=sport)
+                                   team_name=team_name, current_sport=sport, source_id=source_id, tab='fikstur')
         except (requests.RequestException, ValueError):
             return render_template('season.html', season=None, error='Fikstür şu anda yüklenemedi.',
-                                   sport=sport, team_name=team_name, current_sport=sport)
+                                   sport=sport, team_name=team_name, current_sport=sport, source_id=source_id, tab='fikstur')
     if sport == 'basketball':
         return render_template('season.html', season=None, error='Takım bulunamadı.', sport=sport,
                                team_name=team_name, current_sport=sport)
     return render_team_page(team_name)
+
+
+@shared_refresh
+@ttl_cache(60, stale_ttl=0)
+def fetch_team_section(sport, team_id, team_name, tab):
+    if sport not in SPORT_TYPES or tab not in ('kadro', 'puan-durumu', 'transferler') or not re.fullmatch(r'[a-z0-9]+', team_id):
+        raise ValueError('Geçersiz takım bölümü.')
+    prefix = '/basketbol' if sport == 'basketball' else ''
+    address = f'https://www.mackolik.com{prefix}/takim/{quote(team_name, safe="")}/{tab}/{team_id}'
+    if sport == 'basketball' and tab == 'transferler':
+        return []  # No verified basketball transfer endpoint is published by this source.
+    if sport == 'basketball' and tab == 'puan-durumu':
+        season = fetch_team_season(sport, team_id, team_name)
+        if not season['results']:
+            return []
+        sample = min(season['results'], key=lambda m: abs((datetime.strptime(m['date'] + ' ' + m['time'], '%d.%m.%Y %H:%M').replace(tzinfo=TR_TZ) - datetime.now(TR_TZ)).total_seconds()))
+        page = mackolik_get(sample['mackolik_url'], attempts=1, headers=mackolik_headers(), timeout=(3.05, 10))
+        page.raise_for_status()
+        soup = BeautifulSoup(page.text, 'html.parser')
+        link = soup.select_one('[data-module="basketball/match/details-header"] a[href*="/puan-durumu/"]')
+        if not link:
+            return []
+        address = link.get('href', '')
+        parsed = urlparse(address)
+        if parsed.scheme != 'https' or parsed.netloc != 'www.mackolik.com' or not parsed.path.startswith('/basketbol/puan-durumu/'):
+            raise ValueError('Geçersiz lig adresi.')
+    response = mackolik_get(address, attempts=1, headers=mackolik_headers(), timeout=(3.05, 10))
+    response.raise_for_status()
+    if tab == 'kadro':
+        return parse_squad(response.text)
+    if tab == 'transferler':
+        return parse_transfers(response.text)
+    groups = parse_standings(response.text, team_id)
+    return groups if any(row['highlight'] for group in groups for row in group['rows']) else []
 
 
 @ttl_cache(3600, stale_ttl=0)

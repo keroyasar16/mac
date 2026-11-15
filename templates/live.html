@@ -11,6 +11,7 @@
         .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
         .toolbar h1 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
         .toolbar .date-chip { background: var(--card-2); color: var(--text); padding: 7px 14px; font-size: 13px; }
+        .toolbar { flex-wrap: wrap; }
 
         /* ---- açılır gruplar (Canlı / Oynanacak / Oynanmış) ---- */
         .groups { display: grid; gap: 12px; }
@@ -305,12 +306,17 @@
 
     <main class="page" data-odds-error="{{ odds_error or '' }}">
         <div class="toolbar">
-            <h1>Bugünün {{ sport_label|lower }} maçları</h1>
-            <span class="chip date-chip">Bugün · {{ today }}</span>
+            <h1>{{ 'Bugünün' if is_today else today }} {{ sport_label|lower }} maçları</h1>
+            <form method="get" class="chip date-chip" style="display:flex;align-items:center;gap:8px">
+                {% if request.args.get('lig') %}<input type="hidden" name="lig" value="{{ request.args.get('lig') }}">{% endif %}
+                {% if request.args.get('ara') %}<input type="hidden" name="ara" value="{{ request.args.get('ara') }}">{% endif %}
+                <label for="match-calendar">{% if is_today %}Bugün{% else %}Tarih{% endif %}</label>
+                <input id="match-calendar" type="date" name="date" value="{{ selected_date }}" aria-label="Maç tarihi seç" onclick="if (this.showPicker) this.showPicker()" onchange="this.form.requestSubmit()" style="background:transparent;color:inherit;border:0;font:inherit;cursor:pointer">
+            </form>
         </div>
         {% if filter_label %}
             <div class="filter-row"><span class="chip accent">Filtre: {{ filter_label }}</span><a href="{{ sport_path }}">Filtreyi kaldır ✕</a></div>
-            {% if not matches %}<p class="message">“{{ filter_label }}” için bugün listelenen maç bulunamadı.</p>{% endif %}
+            {% if not matches %}<p class="message">"{{ filter_label }}" için seçilen tarihte maç bulunamadı.</p>{% endif %}
         {% endif %}
 
         {% if error %}
@@ -362,7 +368,7 @@
                         <div class="card-head"><h3>Bilgi</h3></div>
                         <ul class="info-list">
                             <li>Futbol ve basketbol maçları Maçkolik'ten alınır; kaynak yanıt vermezse yedek kaynak denenir. Bir maça tıklayınca ayrıntıları sağda açılır. Bugün maçı olmayan liglerin listesi boş olabilir.</li>
-                            <li>Canl? skorlar saniyede bir kontrol edilir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
+                            <li>Canlı skorlar saniyede bir kontrol edilir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
                             <li>Oranlar iddaa.com’dan alınır ve değişebilir; canlı maçların oranları 15 saniyede bir yenilenir. Takım adına tıklayınca takımın sayfası açılır. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
                         </ul>
                     </section>
@@ -968,7 +974,8 @@
                 if (state.pending[kind]) return;
                 state.pending[kind] = true;
                 try {
-                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind === "form" ? "season" : kind}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+                    const matchDate = (state.match.date || '').split('.').reverse().join('-');
+                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind === "form" ? "season" : kind}?date=${encodeURIComponent(matchDate)}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const data = await response.json();
                     if (detailState !== state) return;
