@@ -19,6 +19,8 @@ import requests
 from bs4 import BeautifulSoup
 from flask import Flask, jsonify, redirect, render_template, request
 from werkzeug.serving import make_server
+from player_ratings import build_lineups, fetch_feed
+from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"))
@@ -2963,6 +2965,30 @@ def match_details_api(sport, match_id):
     response = jsonify({"available": True, "source": "Sofascore", **details})
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.route("/api/match/<sport>/<path:match_id>/lineups")
+def match_lineups_api(sport, match_id):
+    response_data = {"available": False, "message": "Kadro henüz açıklanmadı veya kaynağa erişilemiyor."}
+    if sport != "football":
+        return jsonify({"available": False, "message": "Kadro görünümü futbol için kullanılabilir."})
+    try:
+        match = lookup_match(sport, match_id)
+        if match is None:
+            return jsonify({"available": False, "message": "Maç listede bulunamadı."})
+        response_data = fetch_mackolik_lineups(str(match['match_id']), match['date'],
+                                               match.get('time', ''), str(match.get('iddaa_event_id') or ''))
+    except (requests.RequestException, ValueError, TypeError, KeyError):
+        app.logger.warning('Kadro alınamadı: %s', match_id)
+    response = jsonify(response_data)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@ttl_cache(20, stale_ttl=0)
+def fetch_mackolik_lineups(match_id, day, kickoff, code):
+    match = {'match_id': match_id, 'date': day, 'time': kickoff, 'iddaa_event_id': code}
+    return mackolik_fetch_lineups(match, mackolik_get, mackolik_headers())
 
 
 @app.route("/api/match/<sport>/<path:match_id>/form")

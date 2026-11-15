@@ -227,6 +227,22 @@
             .rail { top: auto; }
         }
         @media (max-width: 560px) { .trend-inner { padding: 8px 14px; } .trend-label { display: none; } }
+        .lu-team { margin-bottom: 18px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+        .lu-title { display:flex; justify-content:space-between; padding:12px; background:var(--card-2); font-weight:700; }
+        .lu-pitch { padding:16px 4px; background:#182522; position:relative; border:1px solid #64766d; }
+        .lu-pitch::before { content:""; position:absolute; left:35%; top:0; width:30%; height:45px; border:1px solid #7f9187; border-top:0; }
+        .lu-row { position:relative; display:flex; justify-content:space-around; gap:2px; margin:12px 0 22px; }
+        .lu-player { min-width:0; flex:1; max-width:90px; display:flex; flex-direction:column; align-items:center; text-align:center; color:#fff; font-size:10px; }
+        .lu-photo { width:34px; height:34px; border-radius:50%; border:2px solid #fff; background:#43554c; display:grid; place-items:center; overflow:hidden; font-size:14px; }
+        .lu-photo img { width:100%; height:100%; object-fit:cover; }
+        .lu-rating { position:relative; margin-top:-3px; padding:1px 4px; border-radius:3px; background:#57636b; font-weight:800; font-size:11px; color:#fff; }
+        .lu-rating.low { background:#c74a39; } .lu-rating.mid { background:#a97505; }
+        .lu-rating.good { background:#16864a; } .lu-rating.high { background:#167fa5; } .lu-rating.top { background:#624ac4; }
+        .lu-name { margin-top:3px; overflow-wrap:anywhere; line-height:1.3; }
+        .lu-bench { display:grid; grid-template-columns:1fr 1fr; gap:9px; padding:12px; }
+        .lu-bench .lu-player { max-width:none; flex-direction:row; gap:5px; justify-content:flex-start; color:var(--text); text-align:left; }
+        .lu-bench .lu-photo { flex-shrink:0; width:24px; height:24px; }
+        .lu-bench .lu-rating { margin:0; } .lu-bench-title { margin:12px 12px 0; color:var(--muted); font-size:12px; }
     </style>
 </head>
 <body data-sport="{{ sport }}">
@@ -764,6 +780,7 @@
                 const showScore = m.is_live || m.is_finished;
                 const isFav = favorites.some((f) => f.match_id === m.match_id);
                 const tabs = [["details", "Ayrıntılar"], ["stats", "İstatistikler"], ["form", "Maçlar"], ["odds", "Oranlar"]];
+                if (SPORT === "football") tabs.splice(1, 0, ["lineups", "Kadrolar"]);
                 detailPanel.innerHTML = `
                     <div class="d-top"><span class="d-crumb">${esc(m.country ? `${m.country} › ${m.league}` : m.league_label)}</span><button class="d-close" type="button" data-detail-close aria-label="Kapat">✕</button></div>
                     <div class="d-date"><span class="chip">${esc(m.date)} • ${esc(m.time || "—")}</span></div>
@@ -799,6 +816,33 @@
                 return `<div class="d-card"><div class="form-line"><span>${esc(block.team)}</span><span class="form-dots">${dots || "—"}</span></div>${rows || '<p class="d-note">Oynanmış maç verisi bulunamadı.</p>'}</div>`;
             }
 
+            function lineupHtml(data) {
+                const labels = { average: "Turnuva ortalaması · maç öncesi", live: "Canlı maç puanı", final: "Maç sonu puanı" };
+                const playerHtml = (p) => {
+                    const r = p.rating;
+                    const cls = r == null ? "" : r >= 9 ? "top" : r >= 8 ? "high" : r >= 7 ? "good" : r >= 6 ? "mid" : "low";
+                    const tip = r == null ? "Opta puanı mevcut değil" : data.mode === "average" ? `${p.rating_count} önceki puanlı maçın ortalaması` : labels[data.mode];
+                    return `<div class="lu-player"><span class="lu-photo"><img src="${esc(p.photo)}" alt="" loading="lazy"></span><span class="lu-rating ${cls}" title="${esc(tip)}">${r == null ? "—" : Number(r).toFixed(1)}</span><span class="lu-name">${esc(p.number ?? "")} ${esc(p.name)}</span></div>`;
+                };
+                const teams = data.teams.map((team) => {
+                    const starters = team.players.filter((p) => !p.substitute), bench = team.players.filter((p) => p.substitute);
+                    const counts = String(team.formation).split("-").map(Number);
+                    let rows = [];
+                    if (counts.every((n) => Number.isInteger(n) && n > 0 && n <= 6) && counts.reduce((a,b) => a+b, 0) === starters.length - 1) {
+                        let offset = 1;
+                        rows.push(starters.slice(0, 1));
+                        counts.forEach((count) => { rows.push(starters.slice(offset, offset + count)); offset += count; });
+                    } else {
+                        ["G", "D", "M", "F"].forEach((pos) => { const group = starters.filter((p) => p.position === pos); if (group.length) rows.push(group); });
+                        const other = starters.filter((p) => !["G", "D", "M", "F"].includes(p.position));
+                        for (let i = 0; i < other.length; i += 4) rows.push(other.slice(i, i + 4));
+                    }
+                    return `<section class="lu-team"><div class="lu-title"><span>${esc(team.name)}</span><span>${esc(team.formation)}</span></div><div class="lu-pitch">${rows.length ? rows.map((row) => `<div class="lu-row">${row.map(playerHtml).join("")}</div>`).join("") : '<p class="d-note">İlk 11 henüz mevcut değil.</p>'}</div>${bench.length ? `<p class="lu-bench-title">Yedekler</p><div class="lu-bench">${bench.map(playerHtml).join("")}</div>` : ""}</section>`;
+                }).join("");
+                const stamp = data.updated_at ? new Date(data.updated_at).toLocaleTimeString("tr-TR") : "";
+                return `<p class="d-note">${esc(labels[data.mode])} · ${data.confirmed ? "Resmî kadro" : "Muhtemel kadro"}</p>${data.rating_message ? `<p class="d-note">${esc(data.rating_message)}</p>` : ""}${teams}<p class="d-source">Kadro: ${esc(data.source || "Sofascore")} · Puan: ${data.rating_source ? esc(data.rating_source) : "mevcut değil"}${stamp ? ` · Güncelleme: ${esc(stamp)}` : ""}</p>`;
+            }
+
             function renderDetailBody() {
                 const body = document.getElementById("d-body");
                 if (!body || !detailState) return;
@@ -806,6 +850,14 @@
                 const tab = detailState.tab;
                 const details = detailState.details;
                 const unavailable = (what) => `<div class="d-card"><p class="d-note">${esc(details && details.message ? details.message : what)}</p></div>`;
+
+                if (tab === "lineups") {
+                    const lineups = detailState.lineups;
+                    if (!lineups) body.innerHTML = '<p class="d-loading">Kadrolar yükleniyor…</p>';
+                    else if (!lineups.available) body.innerHTML = `<p class="d-note">${esc(lineups.message)}</p>`;
+                    else body.innerHTML = lineupHtml(lineups);
+                    return;
+                }
 
                 if (tab === "details") {
                     const odds = mainOdds(m.markets);
@@ -853,11 +905,11 @@
                     const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind}`, { cache: "no-store" });
                     const data = await response.json();
                     if (detailState !== state) return;
-                    if (kind === "details") state.details = data; else state.form = data;
+                    state[kind] = data;
                 } catch {
                     if (detailState !== state) return;
                     const failed = { available: false, message: "Veri şu anda alınamadı; birazdan tekrar deneyin." };
-                    if (kind === "details") state.details = failed; else state.form = failed;
+                    state[kind] = failed;
                 }
                 renderDetailBody();
             }
@@ -866,7 +918,7 @@
                 const match = findMatch(matchId);
                 if (!match || !detailPanel) return;
                 window.clearInterval(detailTimer);
-                detailState = { id: matchId, tab: tab || "details", match, details: null, form: null };
+                detailState = { id: matchId, tab: tab || "details", match, details: null, form: null, lineups: null };
                 document.querySelectorAll(".match-row.selected").forEach((row) => row.classList.remove("selected"));
                 document.querySelectorAll(`.groups [data-match-card][data-match-id="${CSS.escape(matchId)}"]`).forEach((row) => row.classList.add("selected"));
                 detailPanel.hidden = false;
@@ -874,7 +926,13 @@
                 document.body.classList.add("detail-open");
                 renderDetail();
                 loadDetailData("details");
-                if (match.is_live) detailTimer = window.setInterval(() => loadDetailData("details"), 30000);
+                if (tab === "lineups") loadDetailData("lineups");
+                detailTimer = window.setInterval(() => {
+                    if (!detailState) return;
+                    const current = findMatch(detailState.id) || detailState.match;
+                    if (current.is_live) loadDetailData("details");
+                    if (detailState.tab === "lineups") loadDetailData("lineups");
+                }, 30000);
                 detailPanel.scrollTop = 0;
             }
 
@@ -898,6 +956,7 @@
                 if (tabButton && detailState) {
                     detailState.tab = tabButton.dataset.detailTab;
                     if (detailState.tab === "form" && !detailState.form) loadDetailData("form");
+                    if (detailState.tab === "lineups") loadDetailData("lineups");
                     renderDetail();
                     return true;
                 }
