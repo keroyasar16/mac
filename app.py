@@ -2640,7 +2640,7 @@ def run_desktop_app():
 
     try:
         webview.create_window(
-            "Maç Çek",
+            "Goal Check",
             f"http://127.0.0.1:{server.server_port}",
             width=1280,
             height=900,
