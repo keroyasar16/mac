@@ -85,6 +85,10 @@
         .m-odds div { display: grid; gap: 2px; min-width: 46px; text-align: center; }
         .m-odds small { color: var(--faint); font-size: 11px; font-weight: 700; }
         .m-odds b { background: var(--card-3); border-radius: 6px; padding: 4px 4px; font-size: 12px; }
+        .team-link { color: inherit; text-decoration: none; }
+        .team-link:hover { color: #9aa5ff; text-decoration: underline; }
+        .live-odd-tag { align-self: center; background: var(--live-soft); color: var(--live); border-radius: 6px; padding: 3px 6px; font-size: 10.5px; font-weight: 800; letter-spacing: .04em; }
+        .m-odds.closed b { color: var(--faint); }
         .icon-btn {
             width: 38px; height: 38px; border-radius: 50%;
             display: grid; place-items: center;
@@ -129,6 +133,7 @@
         @media (max-width: 560px) {
             .row-main { grid-template-columns: 44px minmax(0, 1fr) 38px; padding: 12px 12px; gap: 10px; }
             .m-odds { display: none; }
+            .match-row.live .m-odds { display: flex; grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
             .more-odds, .iddaa-markets { margin-left: 12px; margin-right: 12px; }
             .more-odds { width: calc(100% - 24px); }
         }
@@ -149,16 +154,17 @@
                 <div class="m-teams">
                     <div class="m-team">
                         {% if match.home_logo %}<img class="team-logo" src="{{ match.home_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        <span class="name">{{ match.home }}</span>
+                        <a class="name team-link" href="/takim/{{ match.home|urlencode }}">{{ match.home }}</a>
                         <b class="m-score" data-score-home>{{ sc[0]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                     <div class="m-team">
                         {% if match.away_logo %}<img class="team-logo" src="{{ match.away_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        <span class="name">{{ match.away }}</span>
+                        <a class="name team-link" href="/takim/{{ match.away|urlencode }}">{{ match.away }}</a>
                         <b class="m-score" data-score-away>{{ sc[1]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                 </div>
                 <div class="m-odds" aria-label="Maç sonucu oranları">
+                    {% if match.is_live and match.main_odds %}<span class="live-odd-tag" data-live-odd-tag {{ '' if match.odds_live else 'hidden' }}>CANLI</span>{% endif %}
                     {% for odd in match.main_odds %}<div><small>{{ odd.label }}</small><b>{{ odd.odd }}</b></div>{% endfor %}
                 </div>
                 <button class="icon-btn" type="button" data-favorite-toggle aria-pressed="false" aria-label="Favorilere ekle" title="Favorilere ekle">☆</button>
@@ -227,7 +233,7 @@
                         <ul class="info-list">
                             <li>Maçlar Mackolik’teki sırayla listelenir. Mackolik yanıt vermezse Sofascore kullanılır.</li>
                             <li>Skorlar 10 saniyede bir yenilenir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
-                            <li>Oranlar iddaa.com’dan alınır ve değişebilir. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
+                            <li>Oranlar iddaa.com’dan alınır ve değişebilir; canlı maçların oranları 15 saniyede bir yenilenir. Takım adına tıklayınca takımın sayfası açılır. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
                         </ul>
                     </section>
                 </aside>
@@ -316,8 +322,8 @@
                     <div class="row-main">
                         <div class="m-time"><span class="m-clock">${esc(match.is_live ? match.status_label : (match.time || "—"))}</span><span class="m-state">${match.is_finished ? "MS" : (status === "postponed" ? "Ertelendi" : "")}</span></div>
                         <div class="m-teams">
-                            <div class="m-team">${logo(match.home_logo)}<span class="name">${esc(match.home)}</span><b class="m-score" data-score-home>${esc(homeScore)}</b></div>
-                            <div class="m-team">${logo(match.away_logo)}<span class="name">${esc(match.away)}</span><b class="m-score" data-score-away>${esc(awayScore)}</b></div>
+                            <div class="m-team">${logo(match.home_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.home)}">${esc(match.home)}</a><b class="m-score" data-score-home>${esc(homeScore)}</b></div>
+                            <div class="m-team">${logo(match.away_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.away)}">${esc(match.away)}</a><b class="m-score" data-score-away>${esc(awayScore)}</b></div>
                         </div>
                         <div class="m-odds"></div>
                         <button class="icon-btn" type="button" data-favorite-toggle aria-pressed="false" aria-label="Favorilere ekle" title="Favorilere ekle">☆</button>
@@ -492,6 +498,81 @@
                 }
             }
 
+            /* ---------- canlı iddaa oranları ---------- */
+            function renderMainOdds(card, info) {
+                const box = card.querySelector(".m-odds");
+                if (!box) return;
+                box.replaceChildren();
+                const open = (info.main_odds || []).some((o) => o.odd !== "Kapalı" && o.odd !== "—");
+                box.classList.toggle("closed", !open);
+                if ((info.main_odds || []).length === 0) return;
+                if (info.from_live_feed) {
+                    const tag = document.createElement("span");
+                    tag.className = "live-odd-tag";
+                    tag.dataset.liveOddTag = "";
+                    tag.textContent = "CANLI";
+                    box.append(tag);
+                }
+                info.main_odds.forEach((odd) => {
+                    const cell = document.createElement("div");
+                    const label = document.createElement("small");
+                    label.textContent = odd.label;
+                    const value = document.createElement("b");
+                    value.textContent = odd.odd;
+                    cell.append(label, value);
+                    box.append(cell);
+                });
+            }
+
+            function ensureMarketsButton(card) {
+                if (card.querySelector("[data-iddaa-toggle]")) return;
+                const button = document.createElement("button");
+                button.className = "more-odds";
+                button.type = "button";
+                button.dataset.iddaaToggle = "";
+                button.setAttribute("aria-expanded", "false");
+                button.textContent = "Tüm iddaa seçenekleri";
+                const panel = document.createElement("div");
+                panel.className = "iddaa-markets";
+                panel.dataset.iddaaMarkets = "";
+                panel.hidden = true;
+                card.append(button, panel);
+            }
+
+            function applyLiveOdds(payload) {
+                Object.entries(payload.odds || {}).forEach(([matchId, info]) => {
+                    document.querySelectorAll(`[data-match-card][data-match-id="${CSS.escape(matchId)}"]`).forEach((card) => {
+                        if (info.iddaa_event_id) {
+                            card.dataset.iddaaEventId = info.iddaa_event_id;
+                            iddaaMarkets[info.iddaa_event_id] = info.markets || [];
+                        }
+                        renderMainOdds(card, info);
+                        if (info.has_open_odds) ensureMarketsButton(card);
+                        const toggle = card.querySelector("[data-iddaa-toggle]");
+                        const panel = card.querySelector("[data-iddaa-markets]");
+                        if (toggle && panel && toggle.getAttribute("aria-expanded") === "true") {
+                            renderIddaaMarkets(panel, info.markets || []);
+                        }
+                    });
+                });
+            }
+
+            let liveOddsInProgress = false;
+            async function refreshLiveOdds() {
+                if (liveOddsInProgress || document.hidden) return;
+                if (!document.querySelector(".match-row.live")) return;
+                liveOddsInProgress = true;
+                try {
+                    const response = await fetch("/api/live-odds", { cache: "no-store" });
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    applyLiveOdds(await response.json());
+                } catch {
+                    /* oranlar yenilenemezse mevcut değerler kalır */
+                } finally {
+                    liveOddsInProgress = false;
+                }
+            }
+
             document.addEventListener("click", (event) => {
                 const iddaaButton = event.target.closest("[data-iddaa-toggle]");
                 if (iddaaButton) {
@@ -502,7 +583,7 @@
                         iddaaButton.setAttribute("aria-expanded", "false");
                     } else {
                         const fav = favorites.find((f) => f.match_id === card.dataset.matchId);
-                        renderIddaaMarkets(panel, fav?.markets || iddaaMarkets[card.dataset.iddaaEventId] || []);
+                        renderIddaaMarkets(panel, iddaaMarkets[card.dataset.iddaaEventId] || fav?.markets || []);
                         panel.hidden = false;
                         iddaaButton.setAttribute("aria-expanded", "true");
                     }
@@ -522,6 +603,8 @@
             if (groupsRoot) {
                 refreshLiveMatches();
                 window.setInterval(refreshLiveMatches, 10000);
+                refreshLiveOdds();
+                window.setInterval(refreshLiveOdds, 15000);
             }
         })();
     </script>

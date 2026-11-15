@@ -8,9 +8,9 @@
             <a class="nav-pill {{ 'active' if active_page == 'matches' else '' }}" href="/">Maçlar</a>
             <a class="nav-pill {{ 'active' if active_page == 'bot' else '' }}" href="/iddaa-bot">İddaa Botu</a>
         </nav>
-        <form class="search" method="get" action="/" role="search">
+        <form class="search" method="get" action="/takim" role="search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input name="team" type="search" placeholder="Takım ara (fikstür)…" maxlength="80" required aria-label="Takım ara" value="{{ search_value or '' }}">
+            <input name="team" type="search" placeholder="Takım ara…" maxlength="80" required aria-label="Takım ara" value="{{ search_value or '' }}">
         </form>
     </div>
 </header>

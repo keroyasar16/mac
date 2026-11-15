@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0a0a0a">
+    <title>{{ team_name }} | Takım Sayfası | Maç Çek</title>
+    {% include '_theme.html' %}
+    <style>
+        .team-wrap { max-width: 900px; margin: 0 auto; }
+        .team-banner { background: #0d3f78; color: #fff; padding: 14px 20px; border-radius: 12px 12px 0 0; font-size: 20px; font-weight: 800; letter-spacing: -.01em; }
+        .team-card { background: var(--card); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); overflow: hidden; margin-bottom: 18px; }
+        .team-top { display: grid; justify-items: center; gap: 8px; padding: 26px 16px 18px; text-align: center; }
+        .team-crest { width: 96px; height: 96px; border-radius: 50%; background: var(--card-3); display: grid; place-items: center; overflow: hidden; font-size: 30px; font-weight: 800; color: var(--muted); }
+        .team-crest img { width: 76px; height: 76px; object-fit: contain; }
+        .team-top h1 { margin: 0; font-size: 20px; }
+        .team-top .sub { color: var(--muted); font-size: 12.5px; }
+        .team-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
+        .tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); }
+        .tab { text-align: center; padding: 13px 8px; font-size: 12.5px; font-weight: 800; letter-spacing: .04em; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; }
+        .tab:hover { color: var(--text); background: var(--card-2); }
+        .tab.active { color: #7fb2ff; border-bottom-color: #7fb2ff; }
+
+        .fx-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 10px; }
+        .fx-title h2 { margin: 0; font-size: 12.5px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+        .jump { background: var(--card-2); border: 1px solid var(--line); color: #9aa5ff; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+        .jump:hover { background: var(--accent-soft); }
+
+        .fx-table { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+        .fx-head { display: flex; justify-content: flex-end; padding: 8px 16px; background: var(--card-3); color: var(--muted); font-size: 11px; font-weight: 800; }
+        .comp { display: flex; align-items: center; gap: 10px; padding: 11px 16px; background: var(--card-2); font-size: 12.5px; font-weight: 800; border-top: 1px solid var(--line); }
+        .fx-line { display: grid; grid-template-columns: 62px minmax(0, 1fr) 36px; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+        .date-box { width: 54px; padding: 5px 0; border-radius: 4px; text-align: center; font-size: 11.5px; font-weight: 800; line-height: 1.2; color: #fff; }
+        .date-box small { display: block; font-size: 11px; font-weight: 700; opacity: .95; }
+        .date-box.win { background: #1fa56a; }
+        .date-box.draw { background: #8a8a92; }
+        .date-box.loss { background: #d8102a; }
+        .date-box.upcoming { background: transparent; color: var(--text); border: 1px solid var(--faint); }
+        .fx-match { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; }
+        .fx-match .home { text-align: right; }
+        .fx-match .away { text-align: left; }
+        .fx-match a.team { color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+        .fx-match a.team:hover { text-decoration: underline; color: #9aa5ff; }
+        .fx-match .own { font-weight: 800; }
+        .fx-score { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .fx-score.pending { color: var(--faint); }
+        .ou { width: 20px; height: 20px; border-radius: 3px; display: grid; place-items: center; color: #fff; font-size: 11px; margin-left: auto; }
+        .ou.over { background: #1fa56a; }
+        .ou.over::before { content: "▲"; }
+        .ou.under { background: #d8102a; }
+        .ou.under::before { content: "▼"; }
+        .fx-line.next-line { background: var(--accent-soft); }
+        .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+        .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
+        .note { margin: 14px 2px 0; color: var(--faint); font-size: 12.5px; }
+
+        @media (max-width: 560px) {
+            .fx-line { grid-template-columns: 54px minmax(0, 1fr) 24px; gap: 8px; padding: 10px 10px; }
+            .date-box { width: 50px; }
+            .fx-match { grid-template-columns: minmax(0, 1fr) 54px minmax(0, 1fr); font-size: 12px; }
+        }
+    </style>
+</head>
+<body>
+    {% set active_page = 'matches' %}
+    {% set search_value = '' %}
+    {% include '_header.html' %}
+
+    <main class="page">
+        <div class="team-wrap">
+            <div class="team-banner">{{ team_name }}</div>
+            <section class="team-card">
+                <div class="team-top">
+                    <div class="team-crest" aria-hidden="true">
+                        {% if team_logo %}<img class="team-logo" src="{{ team_logo }}" alt="">{% else %}{{ team_name[:2]|upper }}{% endif %}
+                    </div>
+                    <h1>{{ team_name }}</h1>
+                    {% if not error %}
+                    <div class="team-chips">
+                        <span class="chip accent">{{ season_label }} sezonu</span>
+                        <span class="chip">{{ stats.wins }}G · {{ stats.draws }}B · {{ stats.losses }}M</span>
+                        <span class="chip">{{ over_count }} Üst · {{ under_count }} Alt (2,5)</span>
+                    </div>
+                    {% endif %}
+                </div>
+                <nav class="tabs" aria-label="Takım sekmeleri">
+                    <a class="tab active" href="#fikstur" aria-current="page">FİKSTÜR</a>
+                    <a class="tab" href="{{ mackolik_url }}" target="_blank" rel="noopener noreferrer">KADRO ↗</a>
+                    <a class="tab" href="{{ mackolik_url }}" target="_blank" rel="noopener noreferrer">P. DURUMU ↗</a>
+                </nav>
+            </section>
+
+            {% if error %}
+                <p class="message error" role="alert">{{ error }}</p>
+            {% else %}
+                <div class="fx-title" id="fikstur">
+                    <h2>{{ team_name }} fikstür</h2>
+                    <span style="display:flex;gap:8px;flex-wrap:wrap">
+                        {% if next_match %}<a class="jump" href="#next-match">Sıradaki maça git ↓</a>{% endif %}
+                        <a class="jump" href="/?team={{ team_name|urlencode }}&view=predict">Maç tahmini →</a>
+                    </span>
+                </div>
+
+                <section class="fx-table" aria-label="Fikstür">
+                    <div class="fx-head">A/Ü</div>
+                    {% for group in groups %}
+                        <div class="comp">{{ group.label }}</div>
+                        {% for m in group.matches %}
+                            <div class="fx-line {{ 'next-line' if m.is_next }}" {% if m.is_next %}id="next-match"{% endif %}>
+                                <div class="date-box {{ m.state }}">{{ m.day_month }}<small>{{ m.year }}</small></div>
+                                <div class="fx-match">
+                                    <div class="home"><a class="team {{ 'own' if m.home_is_team }}" href="/takim/{{ m.home|urlencode }}">{{ m.home }}</a></div>
+                                    {% if m.played %}
+                                        <div class="fx-score">{{ m.home_score }} - {{ m.away_score }}</div>
+                                    {% else %}
+                                        <div class="fx-score pending">{{ m.time or '-' }}</div>
+                                    {% endif %}
+                                    <div class="away"><a class="team {{ 'own' if m.away_is_team }}" href="/takim/{{ m.away|urlencode }}">{{ m.away }}</a></div>
+                                </div>
+                                <div>{% if m.over_under %}<span class="ou {{ m.over_under }}" title="{{ '2,5 Üst' if m.over_under == 'over' else '2,5 Alt' }}"></span>{% endif %}</div>
+                            </div>
+                        {% endfor %}
+                    {% endfor %}
+                    <div class="legend">
+                        <span><i style="background:#1fa56a"></i>Galibiyet / Üst</span>
+                        <span><i style="background:#8a8a92"></i>Beraberlik</span>
+                        <span><i style="background:#d8102a"></i>Mağlubiyet / Alt</span>
+                        <span><i style="border:1px solid var(--faint)"></i>Oynanacak</span>
+                    </div>
+                </section>
+                <p class="note">Fikstür ve skorlar Mackolik’ten (erişilemezse Sofascore’dan) alınır. A/Ü: toplam gol 2,5’in üstündeyse ▲ Üst, altındaysa ▼ Alt. Rakip takım adına tıklayarak onun sayfasına geçebilirsin.</p>
+            {% endif %}
+        </div>
+    </main>
+</body>
+</html>
