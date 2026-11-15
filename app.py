@@ -265,16 +265,21 @@ def fetch_iddaa_market_config():
 
 @ttl_cache(45)
 def fetch_iddaa_events():
-    response = mackolik_get(
-        IDDAA_EVENTS_URL,
-        params={"st": 1, "type": 0, "version": 0},
-        headers=iddaa_headers(),
-        timeout=25,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    data = payload.get("data") if isinstance(payload, dict) and payload.get("isSuccess") else None
-    events = data.get("events") if isinstance(data, dict) else None
+    events = None
+    for attempt in range(3):  # iddaa servisi ara sıra boş (null) veri döndürebiliyor
+        response = mackolik_get(
+            IDDAA_EVENTS_URL,
+            params={"st": 1, "type": 0, "version": 0},
+            headers=iddaa_headers(),
+            timeout=25,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("isSuccess") else None
+        events = data.get("events") if isinstance(data, dict) else None
+        if isinstance(events, list):
+            break
+        time.sleep(0.4)
     if not isinstance(events, list):
         raise ValueError("iddaa.com maç ve oran verisi beklenmeyen biçimde geldi.")
     return events
@@ -327,7 +332,7 @@ def merge_iddaa_events(prematch_events, live_events):
 
 def format_iddaa_odd(value):
     try:
-        odd = Decimal(str(value))
+        odd = Decimal(str(value).strip().replace(",", "."))
     except (InvalidOperation, TypeError, ValueError):
         return "—"
     if not odd.is_finite() or odd <= 1:
@@ -941,6 +946,53 @@ def main_match_odds(markets):
     labels = ["1", "X", "2"]
     return [{"label": label, "odd": option.get("odd", "—")} for label, option in zip(labels, preferred["options"])]
 
+
+
+@app.route("/api/iddaa-debug")
+def iddaa_debug_api():
+    """Bir maçın iddaa verisinde neden görünmediğini anlamak için: /api/iddaa-debug?id=3299190&team=Fransa"""
+    event_id = request.args.get("id", "").strip()
+    team = request.args.get("team", "").strip()
+    result = {"event_id": event_id, "team": team}
+    try:
+        events = merge_iddaa_events(fetch_iddaa_events(), safe_iddaa_live_events())[0]
+    except (requests.RequestException, ValueError) as error:
+        return jsonify({"error": f"iddaa events alınamadı: {error}"}), 502
+    result["feed_event_count"] = len(events)
+    by_id = {str(e.get("i")): e for e in events if isinstance(e, dict)}
+    event = by_id.get(event_id)
+    result["event_in_feed"] = event is not None
+    if event is not None:
+        markets = event.get("m")
+        result["event_keys"] = sorted(event.keys())
+        result["home_away"] = [event.get("hn"), event.get("an")]
+        result["start"] = event.get("d")
+        result["market_count"] = len(markets) if isinstance(markets, list) else None
+        if isinstance(markets, list) and markets:
+            first = markets[0]
+            result["first_market_raw"] = {
+                key: (value if key != "o" else value[:3] if isinstance(value, list) else value)
+                for key, value in first.items()
+            }
+    if team:
+        result["feed_events_with_team"] = [
+            {"i": e.get("i"), "hn": e.get("hn"), "an": e.get("an"), "d": e.get("d"), "markets": len(e.get("m") or [])}
+            for e in events
+            if isinstance(e, dict)
+            and (same_team_name(str(e.get("hn", "")), team) or same_team_name(str(e.get("an", "")), team))
+        ][:10]
+        try:
+            result["mackolik_matches_with_team"] = [
+                {
+                    "match_id": m["match_id"], "iddaa_event_id": m["iddaa_event_id"],
+                    "home": m["home"], "away": m["away"], "time": m["time"], "status": m["match_status"],
+                }
+                for m in fetch_daily_matches()
+                if same_team_name(m["home"], team) or same_team_name(m["away"], team)
+            ]
+        except (requests.RequestException, ValueError):
+            result["mackolik_matches_with_team"] = "alınamadı"
+    return jsonify(result)
 
 
 @app.route("/api/live-odds")
@@ -2090,6 +2142,14 @@ def iddaa_bot():
         if odds_error is not None:
             raise odds_error
         matches = []
+        try:
+            feed_event_ids = {
+                str(event.get("i"))
+                for event in merge_iddaa_events(fetch_iddaa_events(), safe_iddaa_live_events())[0]
+                if isinstance(event, dict)
+            }
+        except (requests.RequestException, ValueError):
+            feed_event_ids = set()
         for match in daily_matches:
             event_markets = iddaa_markets.get(match["iddaa_event_id"], [])
             if match["match_status"] == "live":
@@ -2100,8 +2160,15 @@ def iddaa_bot():
                 reason = "Maç ertelendi."
             elif not match.get("iddaa_event_id"):
                 reason = "iddaa.com bülteninde bu maçla eşleşen karşılaşma bulunamadı."
+            elif match["iddaa_event_id"] not in feed_event_ids:
+                reason = (
+                    f"iddaa.com maç kodu {match['iddaa_event_id']} bülten servisinde (events) hiç yok; "
+                    "servis bu maçı bu listede vermiyor ya da boş döndü. Tekrar denemek için sayfayı yenile."
+                )
+            elif not event_markets:
+                reason = f"Maç kodu {match['iddaa_event_id']} serviste var ama bahis (oran) listesi boş geliyor."
             elif not has_open_iddaa_option(event_markets):
-                reason = "iddaa.com’da bu maç için açık oran yok (kapalı olabilir)."
+                reason = "Maç serviste var ama tüm oranlar kapalı / okunamadı."
             else:
                 matches.append(match)
                 continue
