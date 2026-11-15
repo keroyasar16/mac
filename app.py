@@ -1443,6 +1443,52 @@ def market_option_probability(
     return matched_weight / total_weight if total_weight else None
 
 
+def is_simple_market(candidate):
+    """Birleşik (ör. '0 ve Yok', 'MS ve Alt/Üst') ve yarı/korner marketlerini dışarıda bırakır."""
+    market = normalized_market_text(candidate["market"])
+    option = normalized_market_text(candidate["option"])
+    if re.search(r"\bve\b", option) or re.search(r"\bve\b", market):
+        return False
+    if "yari" in market:
+        return False
+    if re.search(r"\d+\s*-\s*\d+|\d+\+", option):  # 0-1 gol, 4+ gol gibi aralıklar
+        return False
+    if "ev sahibi" in market or "deplasman" in market:  # takım toplamları
+        return False
+    return True
+
+
+def choose_sensible_pick(candidates):
+    """Oynanması mantıklı seçenek: yeterince olası, oranı ne düşük ne absürt yüksek."""
+    simple = [c for c in candidates if is_simple_market(c)]
+
+    def score(candidate):
+        # Olasılık ana kriter; makul değer avantajı (en fazla %15) küçük bonus olur.
+        return candidate["probability"] + min(max(candidate["edge"], 0), 15)
+
+    tiers = [
+        (
+            lambda c: c["probability"] >= 55 and 1.40 <= float(c["odd"].replace(",", ".")) <= 2.60 and c["edge"] >= 0,
+            "Dengeli seçim: yüksek olasılık, makul oran, pozitif beklenti",
+        ),
+        (
+            lambda c: c["probability"] >= 50 and 1.35 <= float(c["odd"].replace(",", ".")) <= 2.80 and c["edge"] >= -5,
+            "Dengeli seçim: yüksek olasılık, makul oran",
+        ),
+        (
+            lambda c: c["probability"] >= 45 and float(c["odd"].replace(",", ".")) >= 1.25,
+            "En makul seçenek: en yüksek olasılıklı, oranı kabul edilebilir",
+        ),
+    ]
+    for condition, label in tiers:
+        pool = [c for c in simple if condition(c)]
+        if pool:
+            return max(pool, key=lambda c: (score(c), c["probability"])), label
+
+    fallback = simple or candidates
+    return max(fallback, key=lambda c: c["probability"]), "En yüksek model olasılığı; dengeli bir seçenek bulunamadı"
+
+
 def recommend_iddaa_bet(
     home_team,
     away_team,
@@ -1547,22 +1593,7 @@ def recommend_iddaa_bet(
     if not candidates:
         raise ValueError("iddaa.com oranları içinde modelin hesaplayabildiği bir bahis seçeneği bulunamadı.")
 
-    viable_candidates = [candidate for candidate in candidates if candidate["probability"] >= 15]
-    positive_value_candidates = [
-        candidate for candidate in viable_candidates if candidate["edge"] > 0
-    ]
-    if positive_value_candidates:
-        recommended = max(
-            positive_value_candidates,
-            key=lambda candidate: (candidate["edge"], candidate["probability"]),
-        )
-        recommendation_type = "Model oranına göre pozitif beklenti"
-    else:
-        recommended = max(
-            viable_candidates or candidates,
-            key=lambda candidate: candidate["probability"],
-        )
-        recommendation_type = "En yüksek model olasılığı; pozitif oran avantajı yok"
+    recommended, recommendation_type = choose_sensible_pick(candidates)
 
     alternatives = sorted(
         candidates,
