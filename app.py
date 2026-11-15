@@ -1,3 +1,4 @@
+import difflib
 import gzip
 import os
 import random
@@ -45,7 +46,9 @@ def compress_html_response(response):
     return response
 
 
+SPORT_TYPES = {"football": 1, "basketball": 2}
 SOFASCORE_API_URL = "https://api.sofascore.com/api/v1"
+SOFASCORE_LEAGUE_IMAGE_URL = "https://api.sofascore.app/api/v1/unique-tournament/{league_id}/image"
 SOFASCORE_TEAM_IMAGE_URL = "https://api.sofascore.app/api/v1/team/{team_id}/image"
 TR_TZ = timezone(timedelta(hours=3), "TRT")  # Türkiye sabit UTC+3
 TURKISH_MONTH_NAMES = [
@@ -264,12 +267,12 @@ def fetch_iddaa_market_config():
 
 
 @ttl_cache(45)
-def fetch_iddaa_events():
+def fetch_iddaa_events(sport_type=1):
     events = None
     for attempt in range(3):  # iddaa servisi ara sıra boş (null) veri döndürebiliyor
         response = mackolik_get(
             IDDAA_EVENTS_URL,
-            params={"st": 1, "type": 0, "version": 0},
+            params={"st": sport_type, "type": 0, "version": 0},
             headers=iddaa_headers(),
             timeout=25,
         )
@@ -290,10 +293,10 @@ IDDAA_LIVE_EVENT_TYPE = os.environ.get("IDDAA_LIVE_EVENT_TYPE", "1")
 
 
 @ttl_cache(10, stale_ttl=60)
-def fetch_iddaa_live_events():
+def fetch_iddaa_live_events(sport_type=1):
     response = mackolik_get(
         IDDAA_EVENTS_URL,
-        params={"st": 1, "type": IDDAA_LIVE_EVENT_TYPE, "version": 0},
+        params={"st": sport_type, "type": IDDAA_LIVE_EVENT_TYPE, "version": 0},
         headers=iddaa_headers(),
         timeout=20,
     )
@@ -306,10 +309,10 @@ def fetch_iddaa_live_events():
     return events
 
 
-def safe_iddaa_live_events():
+def safe_iddaa_live_events(sport_type=1):
     """Canlı oran kaynağı hata verirse boş liste döner; sayfa maç öncesi oranlarla çalışmaya devam eder."""
     try:
-        return fetch_iddaa_live_events()
+        return fetch_iddaa_live_events(sport_type)
     except (requests.RequestException, ValueError) as error:
         app.logger.warning("iddaa.com canlı oranları alınamadı: %s", error)
         return []
@@ -520,12 +523,13 @@ def fetch_iddaa_event_markets(event_id):
     return []
 
 
-def fetch_daily_matches_and_markets():
+def fetch_daily_matches_and_markets(sport="football"):
+    sport_type = SPORT_TYPES[sport]
     with ThreadPoolExecutor(max_workers=4) as executor:
-        matches_future = executor.submit(fetch_daily_matches)
-        events_future = executor.submit(fetch_iddaa_events)
+        matches_future = executor.submit(fetch_daily_matches, sport)
+        events_future = executor.submit(fetch_iddaa_events, sport_type)
         market_config_future = executor.submit(fetch_iddaa_market_config)
-        live_events_future = executor.submit(safe_iddaa_live_events)
+        live_events_future = executor.submit(safe_iddaa_live_events, sport_type)
 
         matches = matches_future.result()
         live_events = live_events_future.result()
@@ -716,9 +720,28 @@ def sofascore_team_logo(team):
     return SOFASCORE_TEAM_IMAGE_URL.format(team_id=team_id) if isinstance(team_id, int) else ""
 
 
-def sofascore_event_state(event):
+SOFASCORE_CATEGORY_TR = {
+    "Europe": "Avrupa", "Turkey": "Türkiye", "Türkiye": "Türkiye", "USA": "ABD", "Spain": "İspanya",
+    "England": "İngiltere", "Germany": "Almanya", "Italy": "İtalya", "France": "Fransa", "Greece": "Yunanistan",
+    "Israel": "İsrail", "Russia": "Rusya", "Portugal": "Portekiz", "Netherlands": "Hollanda", "Belgium": "Belçika",
+    "World": "Dünya", "Lithuania": "Litvanya", "Serbia": "Sırbistan", "Croatia": "Hırvatistan", "Poland": "Polonya",
+    "Brazil": "Brezilya", "Argentina": "Arjantin", "Japan": "Japonya", "China": "Çin", "Australia": "Avustralya",
+    "South America": "Güney Amerika", "North America": "Kuzey Amerika", "Asia": "Asya", "Africa": "Afrika",
+}
+
+BASKETBALL_PERIODS = {
+    "1st quarter": "1. Çeyrek", "2nd quarter": "2. Çeyrek", "3rd quarter": "3. Çeyrek",
+    "4th quarter": "4. Çeyrek", "1st half": "1. Yarı", "2nd half": "2. Yarı",
+    "halftime": "Devre Arası", "overtime": "Uzatma", "ot": "Uzatma", "break": "Ara",
+}
+
+
+def sofascore_event_state(event, sport="football"):
     """(match_status, status_label, is_live, is_finished) döndürür."""
     status = event.get("status") or {}
+    if sport == "basketball" and status.get("type") in ("inprogress", "interrupted"):
+        description = str(status.get("description") or "").strip()
+        return "live", BASKETBALL_PERIODS.get(description.lower(), description or "Canlı"), True, False
     status_type = status.get("type")
     code = status.get("code")
     if status_type == "finished":
@@ -752,7 +775,7 @@ def sofascore_event_start(event):
     return datetime.fromtimestamp(timestamp, TR_TZ)
 
 
-def sofascore_event_to_daily_match(event):
+def sofascore_event_to_daily_match(event, sport="football"):
     home_team = event.get("homeTeam") or {}
     away_team = event.get("awayTeam") or {}
     if not home_team.get("name") or not away_team.get("name"):
@@ -760,8 +783,9 @@ def sofascore_event_to_daily_match(event):
     start = sofascore_event_start(event)
     tournament = event.get("tournament") or {}
     country = ((tournament.get("category") or {}).get("name") or "").strip()
+    country = SOFASCORE_CATEGORY_TR.get(country, country)
     league = str(tournament.get("name") or "").strip()
-    match_status, status_label, is_live, is_finished = sofascore_event_state(event)
+    match_status, status_label, is_live, is_finished = sofascore_event_state(event, sport)
     return {
         "match_id": f"sf-{event.get('id')}",
         "iddaa_event_id": "",
@@ -782,19 +806,23 @@ def sofascore_event_to_daily_match(event):
     }
 
 
+@ttl_cache(30, stale_ttl=900)
+def sofascore_scheduled_events(sport, day):
+    payload = sofascore_json(f"/sport/{sport}/scheduled-events/{day.isoformat()}")
+    return [event for event in payload.get("events") or [] if isinstance(event, dict)]
+
+
 @ttl_cache(15, stale_ttl=300)
-def fetch_sofascore_daily_matches():
+def fetch_sofascore_daily_matches(sport="football"):
     today = today_tr()
     events = []
     # Sofascore günü UTC'ye göre verir; Türkiye saatiyle bugünü yakalamak için dün + bugün çekilir.
     for day in (today - timedelta(days=1), today):
         try:
-            payload = sofascore_json(f"/sport/football/scheduled-events/{day.isoformat()}")
+            events.extend(sofascore_scheduled_events(sport, day))
         except (requests.RequestException, ValueError):
             if day == today:
                 raise
-            continue
-        events.extend(payload.get("events") or [])
 
     def importance(event):
         tournament = event.get("tournament") or {}
@@ -806,12 +834,12 @@ def fetch_sofascore_daily_matches():
 
     seen = set()
     matches = []
-    for event in sorted((e for e in events if isinstance(e, dict)), key=importance):
+    for event in sorted(events, key=importance):
         if event.get("id") in seen:
             continue
         seen.add(event.get("id"))
         try:
-            match = sofascore_event_to_daily_match(event)
+            match = sofascore_event_to_daily_match(event, sport)
         except ValueError:
             continue
         if match is None or match["date"] != today.strftime("%d.%m.%Y"):
@@ -822,17 +850,69 @@ def fetch_sofascore_daily_matches():
     return matches
 
 
-def fetch_daily_matches():
-    """Önce Mackolik; hata verirse Sofascore."""
+def fetch_iddaa_basketball_matches():
+    """Sofascore erişilemezse: iddaa.com basketbol bülteninden bugünün maçları (skor/durum bilgisi olmadan)."""
+    today = today_tr()
+    matches = []
+    for event in fetch_iddaa_events(SPORT_TYPES["basketball"]):
+        try:
+            start = datetime.fromtimestamp(int(event["d"]), TR_TZ)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        if start.date() != today or not event.get("hn") or not event.get("an") or event.get("i") is None:
+            continue
+        league = str(event.get("ln") or event.get("lg") or "Basketbol").strip()
+        matches.append(
+            {
+                "match_id": f"iddaa-{event['i']}",
+                "iddaa_event_id": str(event["i"]),
+                "home": str(event["hn"]),
+                "away": str(event["an"]),
+                "home_logo": "",
+                "away_logo": "",
+                "score": "",
+                "time": start.strftime("%H:%M"),
+                "date": start.strftime("%d.%m.%Y"),
+                "country": "",
+                "league": league,
+                "league_label": league,
+                "is_live": False,
+                "is_finished": False,
+                "match_status": "upcoming",
+                "status_label": "Oynanacak",
+            }
+        )
+    if not matches:
+        raise ValueError("Bugün için basketbol maçı bulunamadı.")
+    return matches
+
+
+def fetch_daily_matches(sport="football"):
+    """Futbol: önce Mackolik, hata verirse Sofascore. Basketbol: Sofascore, hata verirse iddaa.com bülteni."""
+    if sport == "basketball":
+        try:
+            matches = fetch_sofascore_daily_matches("basketball")
+        except (requests.RequestException, ValueError) as sofascore_error:
+            app.logger.warning("Sofascore basketbol listesi alınamadı, iddaa.com deneniyor: %s", sofascore_error)
+            try:
+                matches = fetch_iddaa_basketball_matches()
+            except (requests.RequestException, ValueError) as iddaa_error:
+                app.logger.warning("iddaa.com basketbol listesi de alınamadı: %s", iddaa_error)
+                raise sofascore_error
+        remember_team_logos("basketball", matches)
+        return matches
+
     try:
-        return fetch_mackolik_live_and_upcoming_matches()
+        matches = fetch_mackolik_live_and_upcoming_matches()
     except (requests.RequestException, ValueError) as mackolik_error:
         app.logger.warning("Mackolik maç listesi alınamadı, Sofascore deneniyor: %s", mackolik_error)
         try:
-            return fetch_sofascore_daily_matches()
+            matches = fetch_sofascore_daily_matches("football")
         except (requests.RequestException, ValueError) as sofascore_error:
             app.logger.warning("Sofascore maç listesi de alınamadı: %s", sofascore_error)
             raise mackolik_error
+    remember_team_logos("football", matches)
+    return matches
 
 
 @ttl_cache(24 * 3600, stale_ttl=7 * 24 * 3600)
@@ -997,7 +1077,20 @@ def main_match_odds(markets):
         None,
     )
     if preferred is None:
-        return []
+        two_way = next(
+            (
+                m
+                for m in markets
+                if len(m.get("options", [])) == 2 and "mac sonucu" in normalized_market_text(m.get("name", ""))
+            ),
+            None,
+        )
+        if two_way is None:
+            return []
+        return [
+            {"label": label, "odd": option.get("odd", "—")}
+            for label, option in zip(["1", "2"], two_way["options"])
+        ]
     labels = ["1", "X", "2"]
     return [{"label": label, "odd": option.get("odd", "—")} for label, option in zip(labels, preferred["options"])]
 
@@ -1072,8 +1165,11 @@ def iddaa_debug_api():
 
 @app.route("/api/live-odds")
 def live_odds_api():
+    sport = request.args.get("sport", "football")
+    if sport not in SPORT_TYPES:
+        return jsonify({"error": "Geçersiz spor."}), 400
     try:
-        matches, markets, odds_error = fetch_daily_matches_and_markets()
+        matches, markets, odds_error = fetch_daily_matches_and_markets(sport)
     except (requests.RequestException, ValueError) as error:
         app.logger.warning("Canlı oranlar yenilenemedi: %s", error)
         return jsonify({"error": "Canlı oranlar şu anda yenilenemiyor."}), 502
@@ -1083,7 +1179,7 @@ def live_odds_api():
 
     live_ids = {
         str(event.get("i"))
-        for event in safe_iddaa_live_events()
+        for event in safe_iddaa_live_events(SPORT_TYPES[sport])
         if isinstance(event, dict) and event.get("i") is not None
     }
     odds = {}
@@ -1106,8 +1202,11 @@ def live_odds_api():
 
 @app.route("/api/live-matches")
 def live_matches_api():
+    sport = request.args.get("sport", "football")
+    if sport not in SPORT_TYPES:
+        return jsonify({"error": "Geçersiz spor."}), 400
     try:
-        matches = fetch_daily_matches()
+        matches = fetch_daily_matches(sport)
     except requests.RequestException as error:
         app.logger.warning("Canlı Mackolik verisi yenilenemedi: %s", error)
         return jsonify({"error": "Canlı maç verisi şu anda yenilenemiyor."}), 502
@@ -2436,6 +2535,484 @@ def render_team_page(team_input):
     )
 
 
+# ----------------------------------------------------------------------------
+# Spor dalları, üst menü, logo dizini
+# ----------------------------------------------------------------------------
+
+
+def fold_text(value):
+    """Küçük harf + aksan/Türkçe karakter sadeleştirme (aramalar ve lig filtreleri için)."""
+    text = str(value or "").lower().translate(str.maketrans({"ı": "i"}))
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+# Lig simgeleri Sofascore'un "unique-tournament" numaralarıyla gelir. Numarası kesin bilinmeyen liglerde logo gösterilmez.
+SPORT_MENU = {
+    "football": {
+        "label": "Futbol",
+        "path": "/",
+        "leagues": [
+            {"key": "ucl", "label": "UEFA Şampiyonlar Ligi", "logo_id": 7, "names": ["sampiyonlar ligi", "champions league"], "exclude": ["kadin", "women", "asya", "afrika", "afc", "caf"]},
+            {"key": "uel", "label": "UEFA Avrupa Ligi", "logo_id": 679, "names": ["avrupa ligi", "europa league"], "exclude": ["konferans", "conference", "kadin", "women"]},
+            {"key": "epl", "label": "Premier League", "logo_id": 17, "names": ["premier lig", "premier league"], "countries": ["ingiltere", "england"], "exclude": ["kadin", "women", "u21", "u23", "kupa", "cup"]},
+            {"key": "laliga", "label": "LaLiga", "logo_id": 8, "names": ["la liga", "laliga", "primera"], "countries": ["ispanya", "spain"], "exclude": ["kadin", "women", "segunda", "kupa", "cup"]},
+            {"key": "bundesliga", "label": "Bundesliga", "logo_id": 35, "names": ["bundesliga"], "countries": ["almanya", "germany"], "exclude": ["kadin", "women", " 2", "kupa", "cup"]},
+            {"key": "seriea", "label": "Serie A", "logo_id": 23, "names": ["serie a"], "countries": ["italya", "italy"], "exclude": ["kadin", "women", "kupa", "cup"]},
+            {"key": "superlig", "label": "Trendyol Süper Lig", "logo_id": 52, "names": ["super lig"], "countries": ["turkiye", "turkey"], "exclude": ["kadin", "women", "u19", "u21", "kupa", "cup"]},
+            {"key": "ligue1", "label": "Ligue 1", "logo_id": 34, "names": ["ligue 1"], "countries": ["fransa", "france"], "exclude": ["kadin", "women", "kupa", "cup"]},
+        ],
+        "teams": [
+            {"label": "Türkiye", "aliases": ["turkiye", "turkey"]},
+            {"label": "Galatasaray", "aliases": ["galatasaray"]},
+            {"label": "Fenerbahçe", "aliases": ["fenerbahce"]},
+            {"label": "Beşiktaş", "aliases": ["besiktas"]},
+            {"label": "Real Madrid", "aliases": ["real-madrid"]},
+            {"label": "FC Barcelona", "aliases": ["barcelona", "fc-barcelona"]},
+            {"label": "Manchester City", "aliases": ["manchester-city", "man-city"]},
+        ],
+    },
+    "basketball": {
+        "label": "Basketbol",
+        "path": "/basketbol",
+        "leagues": [
+            {"key": "nba", "label": "NBA", "logo_id": 132, "names": ["nba"], "exclude": ["g league", "wnba", "summer"]},
+            {"key": "euroleague", "label": "EuroLeague", "logo_id": 138, "names": ["euroleague", "euro league", "avrupa ligi"], "exclude": ["women", "kadin", "eurocup"]},
+            {"key": "eurocup", "label": "EuroCup", "names": ["eurocup", "euro cup"], "exclude": ["women", "kadin"]},
+            {"key": "bsl", "label": "Basketbol Süper Ligi", "names": ["basketbol super ligi", "bsl", "super lig"], "countries": ["turkiye", "turkey"], "exclude": ["women", "kadin", "kupa", "cup"]},
+            {"key": "acb", "label": "Liga ACB", "names": ["liga acb", "acb"], "exclude": ["women", "kadin"]},
+        ],
+        "teams": [
+            {"label": "Anadolu Efes", "aliases": ["anadolu-efes", "efes"]},
+            {"label": "Fenerbahçe Beko", "aliases": ["fenerbahce-beko", "fenerbahce"]},
+            {"label": "Galatasaray", "aliases": ["galatasaray", "galatasaray-nef"]},
+            {"label": "Beşiktaş", "aliases": ["besiktas", "besiktas-emlakjet"]},
+            {"label": "Real Madrid", "aliases": ["real-madrid"]},
+            {"label": "Los Angeles Lakers", "aliases": ["los-angeles-lakers", "la-lakers"]},
+            {"label": "Golden State Warriors", "aliases": ["golden-state-warriors"]},
+        ],
+    },
+}
+
+# {spor: {takım slug'ı: logo adresi}} — logolar yalnızca gerçek maç verisinden (Mackolik/Sofascore) toplanır,
+# böylece takım adıyla logo hiçbir zaman karışmaz.
+LOGO_DIRECTORY = {"football": {}, "basketball": {}}
+_LOGO_LOCK = Lock()
+_LOGO_WARMUP = {"started": 0.0}
+
+
+def remember_team_logos(sport, matches):
+    with _LOGO_LOCK:
+        directory = LOGO_DIRECTORY[sport]
+        for match in matches:
+            for name_key, logo_key in (("home", "home_logo"), ("away", "away_logo")):
+                if match.get(logo_key):
+                    try:
+                        directory[team_slug(match[name_key])] = match[logo_key]
+                    except ValueError:
+                        continue
+
+
+def _warm_football_logos():
+    today = today_tr()
+    for offset in range(1, 8):
+        try:
+            remember_team_logos("football", fetch_mackolik_past_day(today - timedelta(days=offset)))
+        except (requests.RequestException, ValueError):
+            continue
+
+
+def maybe_warm_logo_directory():
+    """Menüdeki kulüp/milli takım logoları için son günlerin Mackolik verisini arka planda tarar."""
+    now = time.time()
+    with _LOGO_LOCK:
+        if now - _LOGO_WARMUP["started"] < 3600:
+            return
+        _LOGO_WARMUP["started"] = now
+    Thread(target=_warm_football_logos, daemon=True).start()
+
+
+def menu_team_logo(sport, aliases):
+    with _LOGO_LOCK:
+        for alias in aliases:
+            if alias in LOGO_DIRECTORY[sport]:
+                return LOGO_DIRECTORY[sport][alias]
+    return ""
+
+
+def build_nav_menu():
+    menu = {}
+    for sport, config in SPORT_MENU.items():
+        base = config["path"]
+        leagues = [
+            {
+                "label": league["label"],
+                "url": f"{base}?lig={league['key']}",
+                "logo": SOFASCORE_LEAGUE_IMAGE_URL.format(league_id=league["logo_id"]) if league.get("logo_id") else "",
+            }
+            for league in config["leagues"]
+        ]
+        teams = []
+        for team in config["teams"]:
+            url = f"/takim/{quote(team['label'], safe='')}" if sport == "football" else f"{base}?ara={quote(team['label'], safe='')}"
+            teams.append({"label": team["label"], "url": url, "logo": menu_team_logo(sport, team["aliases"])})
+        menu[sport] = {
+            "label": config["label"],
+            "path": base,
+            "leagues": leagues,
+            "teams": teams,
+            "more": [
+                {"label": "Bugünün tüm maçları", "url": base},
+                {"label": "İddaa tahmin botu", "url": "/iddaa-bot"},
+            ],
+        }
+    return menu
+
+
+@app.context_processor
+def inject_navigation():
+    sport = "basketball" if request.path.startswith("/basketbol") else "football"
+    maybe_warm_logo_directory()
+    return {"nav_menu": build_nav_menu(), "current_sport": sport}
+
+
+def match_in_league(match, spec):
+    label = fold_text(match.get("league_label", ""))
+    countries = spec.get("countries")
+    if countries and not any(country in label for country in countries):
+        return False
+    if any(word in label for word in spec.get("exclude", [])):
+        return False
+    return any(name in label for name in spec["names"])
+
+
+def featured_matches(matches, limit=14):
+    """Üst şeritte gösterilecek canlı + yaklaşan maçlar: Mackolik'in önem (lig) sırasındaki ilk maçlar."""
+    candidates = [m for m in matches if m["match_status"] in ("live", "upcoming")]
+    picked = sorted(candidates, key=lambda m: m["order"])[:limit]
+    return sorted(picked, key=lambda m: (not m["is_live"], m["time"] or "99:99", m["order"]))
+
+
+def render_matches_page(sport):
+    source_name = "Mackolik" if sport == "football" else "Sofascore"
+    live_error = None
+    try:
+        matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets(sport)
+    except requests.RequestException:
+        app.logger.exception("%s maç verisi alınamadı.", source_name)
+        matches, iddaa_markets, odds_error = [], {}, None
+        live_error = f"{source_name} maç verisine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
+    except ValueError:
+        app.logger.exception("%s maç verisi çözümlenemedi.", source_name)
+        matches, iddaa_markets, odds_error = [], {}, None
+        live_error = f"{source_name} maç verisi şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
+    else:
+        if odds_error is not None:
+            app.logger.warning("iddaa.com bahis verileri alınamadı: %s", odds_error)
+            if isinstance(odds_error, requests.RequestException):
+                odds_error = "iddaa.com bahis verilerine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
+            else:
+                odds_error = "iddaa.com bahis verileri şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
+            iddaa_markets = {}
+        else:
+            for match in matches:
+                match["has_iddaa_odds"] = has_open_iddaa_option(iddaa_markets.get(match["iddaa_event_id"], []))
+
+    sport_type = SPORT_TYPES[sport]
+    live_feed_ids = {
+        str(event.get("i"))
+        for event in safe_iddaa_live_events(sport_type)
+        if isinstance(event, dict) and event.get("i") is not None
+    }
+    league_index = {}
+    for position, match in enumerate(matches):
+        match["order"] = position
+        match["league_label"] = match["league_label"] or "Diğer"
+        league_index.setdefault(match["league_label"], len(league_index))
+        match["main_odds"] = main_match_odds(iddaa_markets.get(match["iddaa_event_id"], []))
+        match["odds_live"] = bool(match["is_live"] and match["iddaa_event_id"] in live_feed_ids)
+    featured = featured_matches(matches)
+
+    # Menüden gelen lig / takım filtresi
+    filter_label = ""
+    league_key = request.args.get("lig", "").strip()
+    search_text = fold_text(request.args.get("ara", ""))
+    visible = matches
+    if league_key:
+        spec = next((l for l in SPORT_MENU[sport]["leagues"] if l["key"] == league_key), None)
+        if spec:
+            filter_label = spec["label"]
+            visible = [m for m in matches if match_in_league(m, spec)]
+    elif search_text:
+        filter_label = request.args.get("ara", "").strip()[:60]
+        visible = [
+            m for m in matches
+            if search_text in fold_text(m["home"]) or search_text in fold_text(m["away"]) or search_text in fold_text(m["league_label"])
+        ]
+
+    upcoming_all = [m for m in visible if m["match_status"] in ("upcoming", "postponed")]
+    live_all = [m for m in visible if m["is_live"]]
+    finished_all = [m for m in visible if m["is_finished"]]
+    return render_template(
+        "live.html",
+        sport=sport,
+        sport_label=SPORT_MENU[sport]["label"],
+        sport_path=SPORT_MENU[sport]["path"],
+        groups={
+            "live": group_matches_by_league(live_all, league_index),
+            "upcoming": group_matches_by_league(upcoming_all, league_index),
+            "finished": group_matches_by_league(finished_all, league_index),
+        },
+        matches=visible,
+        featured=featured,
+        filter_label=filter_label,
+        league_order=league_index,
+        today=today_tr().strftime("%d.%m.%Y"),
+        error=live_error,
+        iddaa_markets=iddaa_markets,
+        odds_error=odds_error,
+    )
+
+
+@app.route("/basketbol")
+def basketball_page():
+    return render_matches_page("basketball")
+
+
+# ----------------------------------------------------------------------------
+# Maç detay paneli: olaylar, istatistikler, form / karşılaşma geçmişi
+# ----------------------------------------------------------------------------
+
+SOFASCORE_STAT_LABELS = {
+    "Ball possession": "Topa sahip olma", "Expected goals": "Beklenen gol (xG)", "Big chances": "Net gol fırsatı",
+    "Total shots": "Toplam şut", "Shots on target": "İsabetli şut", "Shots off target": "İsabetsiz şut",
+    "Blocked shots": "Engellenen şut", "Shots inside box": "Ceza sahası içi şut", "Shots outside box": "Ceza sahası dışı şut",
+    "Corner kicks": "Korner", "Fouls": "Faul", "Offsides": "Ofsayt", "Yellow cards": "Sarı kart", "Red cards": "Kırmızı kart",
+    "Goalkeeper saves": "Kaleci kurtarışı", "Passes": "Pas", "Accurate passes": "İsabetli pas", "Tackles": "Müdahale",
+    "Free kicks": "Serbest vuruş", "Throw-ins": "Taç atışı", "Final third entries": "Son üçüncüye giriş",
+    "Duels": "İkili mücadele", "Dispossessed": "Top kaybı", "Clearances": "Uzaklaştırma", "Interceptions": "Top kesme",
+    "Field goals": "Saha içi sayı", "Free throws": "Serbest atış", "Rebounds": "Ribaund", "Assists": "Asist",
+    "Steals": "Top çalma", "Blocks": "Blok", "Turnovers": "Top kaybı", "Timeouts": "Mola",
+    "2-pointers": "2 sayılık", "3-pointers": "3 sayılık", "Fouls": "Faul", "Max points in a row": "Üst üste en çok sayı",
+}
+
+
+def match_kickoff(match):
+    try:
+        day, month, year = map(int, match["date"].split("."))
+        hour, minute = map(int, str(match.get("time") or "0:0").split(":"))
+        return datetime(year, month, day, hour, minute, tzinfo=TR_TZ)
+    except (KeyError, ValueError):
+        return None
+
+
+def lookup_match(sport, match_id):
+    return next((m for m in fetch_daily_matches(sport) if m["match_id"] == match_id), None)
+
+
+def find_sofascore_event(match, sport):
+    """Maça karşılık gelen Sofascore olayını bulur (önce takım adları, sonra başlama saati + ad benzerliği)."""
+    if str(match["match_id"]).startswith("sf-"):
+        return {"id": int(str(match["match_id"])[3:])}
+    kickoff = match_kickoff(match)
+    if kickoff is None:
+        raise ValueError("Maç saati okunamadı.")
+
+    try:
+        home_slug, away_slug = team_slug(match["home"]), team_slug(match["away"])
+    except ValueError as error:
+        raise ValueError("Takım adı okunamadı.") from error
+
+    events = []
+    for day in {kickoff.date() - timedelta(days=1), kickoff.date()}:
+        try:
+            events.extend(sofascore_scheduled_events(sport, day))
+        except (requests.RequestException, ValueError):
+            continue
+    if not events:
+        raise ValueError("Sofascore maç listesi alınamadı.")
+
+    best, best_score = None, 0.0
+    for event in events:
+        try:
+            event_home = team_slug((event.get("homeTeam") or {}).get("name", ""))
+            event_away = team_slug((event.get("awayTeam") or {}).get("name", ""))
+            start = sofascore_event_start(event)
+        except ValueError:
+            continue
+        if event_home == home_slug and event_away == away_slug and abs(start - kickoff) <= timedelta(hours=12):
+            return event
+        if abs(start - kickoff) > timedelta(minutes=45):
+            continue
+        similarity = (
+            difflib.SequenceMatcher(None, home_slug, event_home).ratio()
+            + difflib.SequenceMatcher(None, away_slug, event_away).ratio()
+        )
+        if similarity > best_score:
+            best, best_score = event, similarity
+    if best is None or best_score < 1.0:
+        raise ValueError("Bu maç Sofascore'da eşleştirilemedi.")
+    return best
+
+
+def normalize_sofascore_incidents(payload):
+    incidents = []
+    for item in payload.get("incidents") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("incidentType")
+        minute = item.get("time")
+        added = item.get("addedTime")
+        minute_text = f"{minute}+{added}'" if minute is not None and added else (f"{minute}'" if minute is not None else "")
+        side = "home" if item.get("isHome") else "away"
+        if kind == "goal":
+            note = {"ownGoal": "Kendi kalesine", "penalty": "Penaltı"}.get(item.get("incidentClass"), "")
+            assist = (item.get("assist1") or {}).get("name", "")
+            incidents.append({
+                "type": "goal", "minute": minute_text, "team": side,
+                "player": (item.get("player") or {}).get("name") or item.get("playerName") or "Gol",
+                "detail": " · ".join(part for part in (note, f"Asist: {assist}" if assist else "") if part),
+                "score": f"{item.get('homeScore')} - {item.get('awayScore')}",
+            })
+        elif kind == "card":
+            card = {"yellow": "yellow", "red": "red", "yellowRed": "red"}.get(item.get("incidentClass"), "yellow")
+            incidents.append({
+                "type": card, "minute": minute_text, "team": side,
+                "player": (item.get("player") or {}).get("name") or item.get("playerName") or "Kart",
+                "detail": "İkinci sarı kart" if item.get("incidentClass") == "yellowRed" else "",
+            })
+        elif kind == "substitution":
+            incidents.append({
+                "type": "sub", "minute": minute_text, "team": side,
+                "player": (item.get("playerIn") or {}).get("name", ""),
+                "detail": f"Çıkan: {(item.get('playerOut') or {}).get('name', '')}",
+            })
+        elif kind == "period":
+            incidents.append({
+                "type": "period", "minute": "", "team": "",
+                "player": {"HT": "Devre arası", "FT": "Maç sonu"}.get(item.get("text"), item.get("text") or ""),
+                "detail": f"{item.get('homeScore')} - {item.get('awayScore')}" if item.get("homeScore") is not None else "",
+            })
+    incidents.reverse()  # Sofascore en yeniyi başa koyar
+    return incidents
+
+
+def normalize_sofascore_statistics(payload):
+    groups = []
+    for period in payload.get("statistics") or []:
+        if not isinstance(period, dict) or period.get("period") != "ALL":
+            continue
+        for group in period.get("groups") or []:
+            items = []
+            for item in group.get("statisticsItems") or []:
+                if not isinstance(item, dict) or item.get("name") is None:
+                    continue
+                items.append({
+                    "label": SOFASCORE_STAT_LABELS.get(item["name"], item["name"]),
+                    "home": str(item.get("home", "")), "away": str(item.get("away", "")),
+                    "home_value": item.get("homeValue"), "away_value": item.get("awayValue"),
+                })
+            if items:
+                groups.append({"name": group.get("groupName") or "", "items": items})
+    return groups
+
+
+@ttl_cache(20, stale_ttl=600)
+def fetch_sofascore_event_details(event_id):
+    info, incidents, statistics, failures = {}, [], [], 0
+    try:
+        event = sofascore_json(f"/event/{event_id}").get("event") or {}
+        info = {
+            "stadium": ((event.get("venue") or {}).get("stadium") or {}).get("name", ""),
+            "city": ((event.get("venue") or {}).get("city") or {}).get("name", ""),
+            "referee": (event.get("referee") or {}).get("name", ""),
+            "round": (event.get("roundInfo") or {}).get("name") or (event.get("roundInfo") or {}).get("round") or "",
+        }
+    except (requests.RequestException, ValueError):
+        failures += 1
+    try:
+        incidents = normalize_sofascore_incidents(sofascore_json(f"/event/{event_id}/incidents"))
+    except (requests.RequestException, ValueError):
+        failures += 1
+    try:
+        statistics = normalize_sofascore_statistics(sofascore_json(f"/event/{event_id}/statistics"))
+    except (requests.RequestException, ValueError):
+        failures += 1
+    if failures == 3:
+        raise ValueError("Sofascore maç ayrıntıları alınamadı.")
+    return {"info": info, "incidents": incidents, "statistics": statistics}
+
+
+@app.route("/api/match/<sport>/<path:match_id>/details")
+def match_details_api(sport, match_id):
+    if sport not in SPORT_TYPES:
+        return jsonify({"error": "Geçersiz spor."}), 404
+    try:
+        match = lookup_match(sport, match_id)
+    except (requests.RequestException, ValueError):
+        return jsonify({"available": False, "message": "Maç verisine şu anda erişilemiyor."}), 200
+    if match is None:
+        return jsonify({"available": False, "message": "Bu maç artık listede değil."}), 200
+    try:
+        event = find_sofascore_event(match, sport)
+        details = fetch_sofascore_event_details(event["id"])
+    except (requests.RequestException, ValueError) as error:
+        app.logger.warning("Maç ayrıntıları alınamadı (%s - %s): %s", match["home"], match["away"], error)
+        return jsonify({"available": False, "source": "Sofascore", "message": "Maç istatistiklerine şu anda erişilemiyor."}), 200
+    response = jsonify({"available": True, "source": "Sofascore", **details})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/match/<sport>/<path:match_id>/form")
+def match_form_api(sport, match_id):
+    if sport != "football":
+        return jsonify({"available": False, "message": "Form ve karşılaşma geçmişi yalnızca futbol için hesaplanır."}), 200
+    try:
+        match = lookup_match(sport, match_id)
+        if match is None:
+            return jsonify({"available": False, "message": "Bu maç artık listede değil."}), 200
+        kickoff_date = match_kickoff(match).date()
+        home_history = fetch_team_history(team_slug(match["home"]), match["home"], match.get("home_id"))
+        away_history = fetch_team_history(team_slug(match["away"]), match["away"], match.get("away_id"))
+    except (requests.RequestException, ValueError) as error:
+        app.logger.warning("Form verisi alınamadı: %s", error)
+        return jsonify({"available": False, "message": "Takım geçmişine şu anda erişilemiyor."}), 200
+
+    def team_block(team, history):
+        recent = recent_team_results(team, history, kickoff_date)
+        summary = summarize_team_form(team, recent)
+        results = []
+        for item in reversed(recent):
+            home_goals, away_goals = map(int, SCORE_GOALS_PATTERN.match(item["score"]).groups())
+            is_home = same_team_name(item["home"], team)
+            own, other = (home_goals, away_goals) if is_home else (away_goals, home_goals)
+            results.append({
+                "result": "G" if own > other else ("B" if own == other else "M"),
+                "home": item["home"], "away": item["away"], "score": item["score"],
+                "date": item["date"].strftime("%d.%m.%Y"),
+            })
+        return {"team": team, "summary": {k: summary[k] for k in ("count", "wins", "draws", "losses")}, "results": results}
+
+    h2h = {}
+    for history in (home_history, away_history):
+        for dated in history.values():
+            for item in dated:
+                if (
+                    item.get("played") and item["date"] < kickoff_date
+                    and {team_slug(item["home"]), team_slug(item["away"])} == {team_slug(match["home"]), team_slug(match["away"])}
+                ):
+                    h2h[item["match_id"]] = item
+    h2h_list = sorted(h2h.values(), key=lambda item: item["date"], reverse=True)[:5]
+    return jsonify({
+        "available": True,
+        "home": team_block(match["home"], home_history),
+        "away": team_block(match["away"], away_history),
+        "h2h": [{"date": i["date"].strftime("%d.%m.%Y"), "home": i["home"], "score": i["score"], "away": i["away"]} for i in h2h_list],
+    })
+
+
 @app.route("/takim")
 def team_search_redirect():
     name = request.args.get("team", "").strip()
@@ -2452,69 +3029,7 @@ def team_page(team_name):
 @app.route("/")
 def index():
     if "team" not in request.args:
-        try:
-            matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
-        except requests.RequestException:
-            app.logger.exception("Mackolik canlı maç verisi alınamadı.")
-            matches = []
-            live_error = "Mackolik canlı maç verisine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
-            iddaa_markets = {}
-            odds_error = None
-        except ValueError:
-            app.logger.exception("Mackolik canlı maç verisi çözümlenemedi.")
-            matches = []
-            live_error = "Mackolik canlı maç verisi şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
-            iddaa_markets = {}
-            odds_error = None
-        else:
-            live_error = None
-            if odds_error is not None:
-                app.logger.warning("iddaa.com bahis verileri alınamadı: %s", odds_error)
-                if isinstance(odds_error, requests.RequestException):
-                    odds_error = "iddaa.com bahis verilerine şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."
-                else:
-                    odds_error = "iddaa.com bahis verileri şu anda okunamıyor. Lütfen daha sonra tekrar deneyin."
-                iddaa_markets = {}
-            else:
-                for match in matches:
-                    match["has_iddaa_odds"] = has_open_iddaa_option(
-                        iddaa_markets.get(match["iddaa_event_id"], [])
-                    )
-
-        league_index = {}
-        live_feed_ids = {
-            str(event.get("i"))
-            for event in safe_iddaa_live_events()
-            if isinstance(event, dict) and event.get("i") is not None
-        }
-        for position, match in enumerate(matches):
-            match["order"] = position
-            match["league_label"] = match["league_label"] or "Diğer"
-            league_index.setdefault(match["league_label"], len(league_index))
-            match["main_odds"] = main_match_odds(iddaa_markets.get(match["iddaa_event_id"], []))
-            match["odds_live"] = bool(match["is_live"] and match["iddaa_event_id"] in live_feed_ids)
-        upcoming_all = [m for m in matches if m["match_status"] in ("upcoming", "postponed")]
-        live_all = [m for m in matches if m["is_live"]]
-        finished_all = [m for m in matches if m["is_finished"]]
-        return render_template(
-            "live.html",
-            groups={
-                "live": group_matches_by_league(live_all, league_index),
-                "upcoming": group_matches_by_league(upcoming_all, league_index),
-                "finished": group_matches_by_league(finished_all, league_index),
-            },
-            matches=matches,
-            league_order=league_index,
-            live_matches=[match for match in matches if match["is_live"]],
-            finished_matches=[match for match in matches if match["is_finished"]],
-            upcoming_matches=[
-                match for match in matches if match["match_status"] in ("upcoming", "postponed")
-            ],
-            today=today_tr().strftime("%d.%m.%Y"),
-            error=live_error,
-            iddaa_markets=iddaa_markets,
-            odds_error=odds_error,
-        )
+        return render_matches_page("football")
 
     if (
         request.args.get("team", "").strip()

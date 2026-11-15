@@ -7,7 +7,7 @@
     <title>Bugünün Tüm Maçları | Goal Check</title>
     {% include '_theme.html' %}
     <style>
-        .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+        .layout { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 20px; align-items: start; }
         .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
         .toolbar h1 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
         .toolbar .date-chip { background: var(--card-2); color: var(--text); padding: 7px 14px; font-size: 13px; }
@@ -115,7 +115,7 @@
         .iddaa-error, .iddaa-empty { margin: 0; color: var(--muted); }
 
         /* ---- sağ sütun ---- */
-        .rail { display: grid; gap: 16px; position: sticky; top: 76px; }
+        .rail { display: grid; gap: 16px; position: sticky; top: 124px; align-self: start; }
         .rail .empty { padding: 18px; color: var(--muted); margin: 0; font-size: 13px; }
         .rail .match-list { max-height: 60vh; overflow: auto; }
         .rail .row-main { grid-template-columns: 46px minmax(0, 1fr) 38px; padding: 10px 14px; }
@@ -137,9 +137,99 @@
             .more-odds, .iddaa-markets { margin-left: 12px; margin-right: 12px; }
             .more-odds { width: calc(100% - 24px); }
         }
+
+        /* ---- önemli maçlar şeridi ---- */
+        .trend-bar { background: var(--bg-deep); border-bottom: 1px solid var(--line); }
+        .trend-inner { max-width: 1240px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 10px; }
+        .trend-label { flex: none; background: var(--accent); color: #fff; border-radius: 999px; padding: 6px 14px; font-weight: 800; font-size: 13px; }
+        .trend-arrow { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--card-2); color: var(--text); font-size: 18px; line-height: 1; }
+        .trend-arrow:hover { background: var(--card-3); }
+        .trend-scroll { flex: 1; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; }
+        .trend-scroll::-webkit-scrollbar { display: none; }
+        .trend-chip { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--text); font-weight: 700; font-size: 13px; }
+        .trend-chip:hover { background: var(--card-2); }
+        .trend-chip .t { font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
+        .trend-chip.live { border-color: rgba(255, 77, 90, .5); }
+        .trend-chip.live .t { color: var(--live); }
+        .trend-chip .abbr { font-size: 11px; font-weight: 800; color: var(--muted); }
+        .filter-row { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
+        .filter-row a { color: #9aa5ff; font-weight: 700; text-decoration: none; }
+
+        /* ---- maç satırı tıklanabilir + seçili ---- */
+        .match-row { cursor: pointer; }
+        .match-row:hover { background: rgba(255, 255, 255, .025); }
+        .match-row.selected { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft); }
+        .rail #favorite-list .match-row { cursor: pointer; }
+
+        /* ---- sağdaki maç detay paneli ---- */
+        .rail.has-detail > .card:not(#detail-panel) { display: none; }
+        #detail-panel { max-height: calc(100vh - 140px); overflow: auto; background: var(--card); }
+        #detail-panel[hidden] { display: none; }
+        .d-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px 6px; font-size: 12.5px; color: var(--muted); }
+        .d-crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .d-close { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: #8f9bff; font-size: 20px; line-height: 1; }
+        .d-close:hover { background: var(--accent-soft); }
+        .d-date { text-align: center; padding: 4px 16px 10px; }
+        .d-date .chip { background: var(--card-3); color: var(--text); }
+        .d-teams { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; padding: 0 16px 14px; }
+        .d-team { display: grid; justify-items: center; gap: 8px; text-align: center; font-weight: 800; font-size: 13px; position: relative; min-width: 0; }
+        .d-team .team-logo, .d-team .logo-fallback { width: 52px; height: 52px; }
+        .d-team a { text-decoration: none; }
+        .d-team a:hover { color: #9aa5ff; }
+        .d-star { position: absolute; left: -6px; top: -4px; width: 32px; height: 32px; font-size: 16px; }
+        .d-center { text-align: center; padding-top: 6px; }
+        .d-score { font-size: 30px; font-weight: 800; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+        .d-center.live .d-score { color: var(--live); }
+        .d-status { color: var(--muted); font-size: 13px; margin-top: 2px; }
+        .d-center.live .d-status { color: var(--live); font-weight: 700; }
+        .d-tabs { display: flex; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+        .d-tab { flex: none; padding: 10px 12px; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 700; font-size: 13.5px; }
+        .d-tab:hover { color: var(--text); }
+        .d-tab[aria-selected="true"] { color: #9aa5ff; border-bottom-color: var(--accent); }
+        .d-body { padding: 12px; display: grid; gap: 12px; background: var(--bg-deep); }
+        .d-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+        .d-card h4 { margin: 0 0 10px; font-size: 13px; }
+        .d-note { margin: 0; color: var(--muted); font-size: 13px; }
+        .d-source { margin: 0; color: var(--faint); font-size: 11.5px; text-align: center; }
+        .d-odds { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 8px; }
+        .d-odd { display: flex; justify-content: space-between; gap: 6px; padding: 9px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); font-size: 13px; }
+        .d-odd b { color: #fff; }
+        .inc { display: grid; grid-template-columns: 1fr; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+        .inc:first-of-type { border-top: 0; }
+        .inc-line { display: flex; align-items: center; gap: 8px; }
+        .inc.away .inc-line { flex-direction: row-reverse; text-align: right; }
+        .inc-min { color: var(--muted); font-weight: 700; min-width: 34px; font-variant-numeric: tabular-nums; }
+        .inc.away .inc-min { text-align: right; }
+        .inc-txt small { display: block; color: var(--muted); font-size: 11.5px; }
+        .inc-sc { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: #aab3ff; font-weight: 800; font-size: 12px; }
+        .inc.away .inc-sc { margin-left: 0; margin-right: auto; }
+        .inc.period { text-align: center; padding: 6px 0; }
+        .inc.period .inc-line { justify-content: center; color: var(--muted); font-weight: 700; font-size: 12px; }
+        .st-group + .st-group { margin-top: 14px; }
+        .st-group h5 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+        .st-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; padding: 6px 0; font-size: 13px; }
+        .st-row .st-l { color: var(--muted); font-size: 12.5px; text-align: center; }
+        .st-row .st-a { text-align: right; }
+        .st-bar { grid-column: 1 / -1; display: flex; gap: 3px; height: 4px; }
+        .st-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+        .st-bar i.a { background: #5a5a63; }
+        .st-bar .sp { flex: 0 0 auto; }
+        .form-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+        .form-dots { display: flex; gap: 4px; }
+        .fd { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: #111; }
+        .fd.G { background: var(--win); } .fd.B { background: var(--draw); } .fd.M { background: var(--loss); }
+        .res-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+        .res-row span:last-child { color: var(--muted); white-space: nowrap; }
+        .d-loading { color: var(--muted); font-size: 13px; padding: 4px 0; }
+        @media (max-width: 1000px) {
+            #detail-panel { position: fixed; inset: 0; z-index: 60; max-height: none; border-radius: 0; border: 0; }
+            body.detail-open { overflow: hidden; }
+            .rail { top: auto; }
+        }
+        @media (max-width: 560px) { .trend-inner { padding: 8px 14px; } .trend-label { display: none; } }
     </style>
 </head>
-<body>
+<body data-sport="{{ sport }}">
     {% set active_page = 'matches' %}
     {% include '_header.html' %}
 
@@ -154,12 +244,12 @@
                 <div class="m-teams">
                     <div class="m-team">
                         {% if match.home_logo %}<img class="team-logo" src="{{ match.home_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        <a class="name team-link" href="/takim/{{ match.home|urlencode }}">{{ match.home }}</a>
+                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.home|urlencode }}">{{ match.home }}</a>{% else %}<span class="name">{{ match.home }}</span>{% endif %}
                         <b class="m-score" data-score-home>{{ sc[0]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                     <div class="m-team">
                         {% if match.away_logo %}<img class="team-logo" src="{{ match.away_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        <a class="name team-link" href="/takim/{{ match.away|urlencode }}">{{ match.away }}</a>
+                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.away|urlencode }}">{{ match.away }}</a>{% else %}<span class="name">{{ match.away }}</span>{% endif %}
                         <b class="m-score" data-score-away>{{ sc[1]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                 </div>
@@ -178,11 +268,34 @@
 
     {% set labels = {'live': 'Canlı maçlar', 'upcoming': 'Oynanacak maçlar', 'finished': 'Oynanmış maçlar'} %}
 
+    {% if featured %}
+    <section class="trend-bar" aria-label="Bugünün yaklaşan önemli maçları">
+        <div class="trend-inner">
+            <span class="trend-label">Bugün</span>
+            <button class="trend-arrow" type="button" data-trend-prev aria-label="Geri">‹</button>
+            <div class="trend-scroll" data-trend-scroll>
+                {% for m in featured %}
+                    <button class="trend-chip {{ 'live' if m.is_live else '' }}" type="button" data-open-match="{{ m.match_id }}" title="{{ m.home }} - {{ m.away }} · {{ m.league_label }}">
+                        {% if m.home_logo %}<img class="team-logo" src="{{ m.home_logo }}" alt="{{ m.home }}" loading="lazy">{% else %}<span class="abbr">{{ m.home[:3]|upper }}</span>{% endif %}
+                        <span class="t">{{ m.score if m.is_live and m.score else m.time }}</span>
+                        {% if m.away_logo %}<img class="team-logo" src="{{ m.away_logo }}" alt="{{ m.away }}" loading="lazy">{% else %}<span class="abbr">{{ m.away[:3]|upper }}</span>{% endif %}
+                    </button>
+                {% endfor %}
+            </div>
+            <button class="trend-arrow" type="button" data-trend-next aria-label="İleri">›</button>
+        </div>
+    </section>
+    {% endif %}
+
     <main class="page" data-odds-error="{{ odds_error or '' }}">
         <div class="toolbar">
-            <h1>Bugünün tüm maçları</h1>
+            <h1>Bugünün {{ sport_label|lower }} maçları</h1>
             <span class="chip date-chip">Bugün · {{ today }}</span>
         </div>
+        {% if filter_label %}
+            <div class="filter-row"><span class="chip accent">Filtre: {{ filter_label }}</span><a href="{{ sport_path }}">Filtreyi kaldır ✕</a></div>
+            {% if not matches %}<p class="message">“{{ filter_label }}” için bugün listelenen maç bulunamadı.</p>{% endif %}
+        {% endif %}
 
         {% if error %}
             <p class="message error" role="alert">{{ error }}</p>
@@ -219,6 +332,7 @@
                 </div>
 
                 <aside class="rail">
+                    <section class="card" id="detail-panel" hidden aria-label="Maç ayrıntıları"></section>
                     <section class="card" aria-labelledby="favorites-title">
                         <div class="card-head">
                             <h2 id="favorites-title">★ Favoriler</h2>
@@ -231,7 +345,7 @@
                     <section class="card">
                         <div class="card-head"><h3>Bilgi</h3></div>
                         <ul class="info-list">
-                            <li>Maçlar Mackolik’teki sırayla listelenir. Mackolik yanıt vermezse Sofascore kullanılır.</li>
+                            <li>{% if sport == 'football' %}Maçlar Mackolik’teki sırayla listelenir. Mackolik yanıt vermezse Sofascore kullanılır.{% else %}Basketbol maçları Sofascore’dan alınır; erişilemezse iddaa.com bülteni kullanılır.{% endif %} Bir maça tıklayınca ayrıntıları sağda açılır.</li>
                             <li>Skorlar 10 saniyede bir yenilenir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
                             <li>Oranlar iddaa.com’dan alınır ve değişebilir; canlı maçların oranları 15 saniyede bir yenilenir. Takım adına tıklayınca takımın sayfası açılır. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
                         </ul>
@@ -241,16 +355,18 @@
         {% endif %}
 
         <footer class="footer">
-            <span>Maç verisi: Mackolik (yedek: Sofascore) · Oranlar: iddaa.com</span>
-            <a href="https://www.iddaa.com/program/futbol" target="_blank" rel="noopener noreferrer">iddaa.com futbol bülteni ↗</a>
+            <span>{% if sport == 'football' %}Maç verisi: Mackolik (yedek: Sofascore){% else %}Maç verisi: Sofascore (yedek: iddaa.com){% endif %} · İstatistikler: Sofascore · Oranlar: iddaa.com</span>
+            <a href="https://www.iddaa.com/program/{{ 'futbol' if sport == 'football' else 'basketbol' }}" target="_blank" rel="noopener noreferrer">iddaa.com bülteni ↗</a>
         </footer>
     </main>
 
     <script type="application/json" id="iddaa-markets-data">{{ iddaa_markets|tojson }}</script>
+    <script type="application/json" id="featured-data">{{ featured|tojson }}</script>
     <script>
         (() => {
             const storageKey = "maccek-favorite-matches";
             const openKey = "maccek-open-groups";
+            const SPORT = document.body.dataset.sport || "football";
             const iddaaMarkets = JSON.parse(document.getElementById("iddaa-markets-data").textContent);
             const oddsError = document.querySelector("main").dataset.oddsError;
             const favoriteList = document.getElementById("favorite-list");
@@ -480,6 +596,7 @@
                     placeCard(card);
                 });
                 updateCounts();
+                if (detailState) renderDetail();
                 liveUpdateStatus.textContent = `Son güncelleme: ${new Date(payload.updated_at).toLocaleTimeString("tr-TR")}`;
             }
 
@@ -488,7 +605,7 @@
                 if (liveUpdateInProgress || document.hidden) return;
                 liveUpdateInProgress = true;
                 try {
-                    const response = await fetch("/api/live-matches", { cache: "no-store" });
+                    const response = await fetch(`/api/live-matches?sport=${SPORT}`, { cache: "no-store" });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     applyLiveUpdates(await response.json());
                 } catch {
@@ -555,6 +672,7 @@
                         }
                     });
                 });
+                if (detailState) renderDetail();
             }
 
             let liveOddsInProgress = false;
@@ -563,7 +681,7 @@
                 if (!document.querySelector(".match-row.live")) return;
                 liveOddsInProgress = true;
                 try {
-                    const response = await fetch("/api/live-odds", { cache: "no-store" });
+                    const response = await fetch(`/api/live-odds?sport=${SPORT}`, { cache: "no-store" });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     applyLiveOdds(await response.json());
                 } catch {
@@ -591,13 +709,220 @@
                 }
 
                 const button = event.target.closest("[data-favorite-toggle]");
-                if (!button) return;
+                if (!button) { handleDetailClick(event); return; }
                 const match = matchData(button.closest("[data-match-card]"));
                 const index = favorites.findIndex((f) => f.match_id === match.match_id);
                 if (index >= 0) favorites.splice(index, 1); else favorites.push(match);
                 saveFavorites();
                 renderFavorites();
             });
+
+
+            /* ---------- sağdaki maç detay paneli ---------- */
+            const featuredData = JSON.parse(document.getElementById("featured-data")?.textContent || "[]");
+            const detailPanel = document.getElementById("detail-panel");
+            const railEl = document.querySelector(".rail");
+            let detailState = null;
+            let detailTimer = null;
+            const fold = (t) => String(t || "").toLowerCase().replace(/ı/g, "i").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+            function findMatch(matchId) {
+                const card = [...document.querySelectorAll("[data-match-card]")].find((c) => c.dataset.matchId === matchId && c.closest(".groups"));
+                if (card) return matchData(card);
+                const f = featuredData.find((m) => String(m.match_id) === matchId);
+                return f ? { ...f, markets: iddaaMarkets[f.iddaa_event_id] || [] } : null;
+            }
+
+            function mainOdds(markets) {
+                const three = (markets || []).filter((m) => (m.options || []).length === 3);
+                let market = three.find((m) => fold(m.name).includes("mac sonucu"))
+                    || three.find((m) => ["1,x,2", "1,0,2"].includes(m.options.map((o) => fold(o.name)).join(",")));
+                if (market) return market.options.map((o, i) => ({ label: ["1", "X", "2"][i], odd: o.odd }));
+                market = (markets || []).find((m) => (m.options || []).length === 2 && fold(m.name).includes("mac sonucu"));
+                return market ? market.options.map((o, i) => ({ label: ["1", "2"][i], odd: o.odd })) : [];
+            }
+
+            function teamLogoHtml(url) {
+                return url ? `<img class="team-logo" src="${esc(url)}" alt="" loading="lazy">` : '<span class="logo-fallback"></span>';
+            }
+            function teamNameHtml(name) {
+                return SPORT === "football" ? `<a href="/takim/${encodeURIComponent(name)}">${esc(name)}</a>` : `<span>${esc(name)}</span>`;
+            }
+
+            function detailStatus(m) {
+                if (m.is_finished) return "Bitti";
+                if (m.is_live) return m.status_label || "Canlı";
+                if (m.match_status === "postponed") return "Ertelendi";
+                return "Başlamadı";
+            }
+
+            function renderDetail() {
+                if (!detailState) return;
+                const m = findMatch(detailState.id) || detailState.match;
+                detailState.match = m;
+                const parts = scoreParts(m);
+                const showScore = m.is_live || m.is_finished;
+                const isFav = favorites.some((f) => f.match_id === m.match_id);
+                const tabs = [["details", "Ayrıntılar"], ["stats", "İstatistikler"], ["form", "Maçlar"], ["odds", "Oranlar"]];
+                detailPanel.innerHTML = `
+                    <div class="d-top"><span class="d-crumb">${esc(m.country ? `${m.country} › ${m.league}` : m.league_label)}</span><button class="d-close" type="button" data-detail-close aria-label="Kapat">✕</button></div>
+                    <div class="d-date"><span class="chip">${esc(m.date)} • ${esc(m.time || "—")}</span></div>
+                    <div class="d-teams">
+                        <div class="d-team"><button class="icon-btn d-star" type="button" data-detail-favorite aria-pressed="${isFav}" aria-label="Favorilere ekle">${isFav ? "★" : "☆"}</button>${teamLogoHtml(m.home_logo)}${teamNameHtml(m.home)}</div>
+                        <div class="d-center ${m.is_live ? "live" : ""}"><div class="d-score">${showScore ? `${esc(parts[0])} - ${esc(parts[1])}` : esc(m.time || "—")}</div><div class="d-status">${esc(detailStatus(m))}</div></div>
+                        <div class="d-team">${teamLogoHtml(m.away_logo)}${teamNameHtml(m.away)}</div>
+                    </div>
+                    <nav class="d-tabs" role="tablist">${tabs.map(([key, label]) => `<button class="d-tab" type="button" role="tab" data-detail-tab="${key}" aria-selected="${detailState.tab === key}">${label}</button>`).join("")}</nav>
+                    <div class="d-body" id="d-body"></div>`;
+                renderDetailBody();
+            }
+
+            function incidentsHtml(list) {
+                const icon = { goal: "⚽", yellow: "🟨", red: "🟥", sub: "🔁" };
+                return list.map((i) => i.type === "period"
+                    ? `<div class="inc period"><div class="inc-line"><span>${esc(i.player)}${i.detail ? ` · ${esc(i.detail)}` : ""}</span></div></div>`
+                    : `<div class="inc ${i.team}"><div class="inc-line"><span class="inc-min">${esc(i.minute)}</span><span>${icon[i.type] || "•"}</span><div class="inc-txt"><b>${esc(i.player)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ""}</div>${i.score ? `<span class="inc-sc">${esc(i.score)}</span>` : ""}</div></div>`
+                ).join("");
+            }
+
+            function statsHtml(groups) {
+                return groups.map((g) => `<div class="st-group"><h5>${esc(g.name)}</h5>${g.items.map((it) => {
+                    const h = Number(it.home_value), a = Number(it.away_value), total = h + a;
+                    const hp = total > 0 && Number.isFinite(total) ? (h / total) * 100 : 50;
+                    return `<div class="st-row"><b>${esc(it.home)}</b><span class="st-l">${esc(it.label)}</span><b class="st-a">${esc(it.away)}</b><div class="st-bar"><i style="width:${hp.toFixed(1)}%"></i><i class="a" style="width:${(100 - hp).toFixed(1)}%"></i></div></div>`;
+                }).join("")}</div>`).join("");
+            }
+
+            function formHtml(block) {
+                const dots = block.results.map((r) => `<span class="fd ${r.result}" title="${esc(r.home)} ${esc(r.score)} ${esc(r.away)}">${r.result}</span>`).join("");
+                const rows = block.results.slice().reverse().map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score)}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("");
+                return `<div class="d-card"><div class="form-line"><span>${esc(block.team)}</span><span class="form-dots">${dots || "—"}</span></div>${rows || '<p class="d-note">Oynanmış maç verisi bulunamadı.</p>'}</div>`;
+            }
+
+            function renderDetailBody() {
+                const body = document.getElementById("d-body");
+                if (!body || !detailState) return;
+                const m = detailState.match;
+                const tab = detailState.tab;
+                const details = detailState.details;
+                const unavailable = (what) => `<div class="d-card"><p class="d-note">${esc(details && details.message ? details.message : what)}</p></div>`;
+
+                if (tab === "details") {
+                    const odds = mainOdds(m.markets);
+                    let html = odds.length
+                        ? `<div class="d-card"><h4>Maç sonucu</h4><div class="d-odds" style="--cols:${odds.length}">${odds.map((o) => `<div class="d-odd"><span>${o.label}</span><b>${esc(o.odd)}</b></div>`).join("")}</div></div>`
+                        : "";
+                    if (!details) html += '<div class="d-card"><p class="d-loading">Maç olayları yükleniyor…</p></div>';
+                    else if (!details.available) html += unavailable("Maç ayrıntılarına şu anda erişilemiyor.");
+                    else {
+                        html += details.incidents.length
+                            ? `<div class="d-card"><h4>Maç olayları</h4>${incidentsHtml(details.incidents)}</div>`
+                            : '<div class="d-card"><p class="d-note">Bu maç için henüz kayıtlı bir olay yok.</p></div>';
+                        const info = details.info || {};
+                        const lines = [["Stadyum", [info.stadium, info.city].filter(Boolean).join(", ")], ["Hakem", info.referee], ["Hafta / tur", info.round]].filter(([, v]) => v);
+                        if (lines.length) html += `<div class="d-card"><h4>Maç bilgisi</h4>${lines.map(([k, v]) => `<div class="res-row"><span>${k}</span><span style="color:var(--text)">${esc(v)}</span></div>`).join("")}</div>`;
+                        html += `<p class="d-source">Kaynak: ${esc(details.source)}</p>`;
+                    }
+                    body.innerHTML = html;
+                } else if (tab === "stats") {
+                    if (!details) body.innerHTML = '<div class="d-card"><p class="d-loading">İstatistikler yükleniyor…</p></div>';
+                    else if (!details.available) body.innerHTML = unavailable("İstatistiklere şu anda erişilemiyor.");
+                    else body.innerHTML = (details.statistics.length
+                        ? `<div class="d-card">${statsHtml(details.statistics)}</div>`
+                        : '<div class="d-card"><p class="d-note">Bu maç için istatistik verisi henüz yok.</p></div>') + `<p class="d-source">Kaynak: ${esc(details.source)}</p>`;
+                } else if (tab === "form") {
+                    const form = detailState.form;
+                    if (!form) body.innerHTML = '<div class="d-card"><p class="d-loading">Takım geçmişi yükleniyor…</p></div>';
+                    else if (!form.available) body.innerHTML = `<div class="d-card"><p class="d-note">${esc(form.message || "Veri alınamadı.")}</p></div>`;
+                    else body.innerHTML = `${formHtml(form.home)}${formHtml(form.away)}<div class="d-card"><h4>Aralarındaki maçlar</h4>${form.h2h.length ? form.h2h.map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score)}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("") : '<p class="d-note">Erişilebilir eski karşılaşma bulunamadı.</p>'}</div>`;
+                } else {
+                    body.replaceChildren();
+                    const card = document.createElement("div");
+                    card.className = "d-card";
+                    const panel = document.createElement("div");
+                    card.append(panel);
+                    body.append(card);
+                    renderIddaaMarkets(panel, m.markets || []);
+                }
+            }
+
+            async function loadDetailData(kind) {
+                const state = detailState;
+                if (!state) return;
+                try {
+                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind}`, { cache: "no-store" });
+                    const data = await response.json();
+                    if (detailState !== state) return;
+                    if (kind === "details") state.details = data; else state.form = data;
+                } catch {
+                    if (detailState !== state) return;
+                    const failed = { available: false, message: "Veri şu anda alınamadı; birazdan tekrar deneyin." };
+                    if (kind === "details") state.details = failed; else state.form = failed;
+                }
+                renderDetailBody();
+            }
+
+            function openDetail(matchId, tab) {
+                const match = findMatch(matchId);
+                if (!match || !detailPanel) return;
+                window.clearInterval(detailTimer);
+                detailState = { id: matchId, tab: tab || "details", match, details: null, form: null };
+                document.querySelectorAll(".match-row.selected").forEach((row) => row.classList.remove("selected"));
+                document.querySelectorAll(`.groups [data-match-card][data-match-id="${CSS.escape(matchId)}"]`).forEach((row) => row.classList.add("selected"));
+                detailPanel.hidden = false;
+                railEl.classList.add("has-detail");
+                document.body.classList.add("detail-open");
+                renderDetail();
+                loadDetailData("details");
+                if (match.is_live) detailTimer = window.setInterval(() => loadDetailData("details"), 30000);
+                detailPanel.scrollTop = 0;
+            }
+
+            function closeDetail() {
+                window.clearInterval(detailTimer);
+                detailState = null;
+                if (!detailPanel) return;
+                detailPanel.hidden = true;
+                detailPanel.replaceChildren();
+                railEl.classList.remove("has-detail");
+                document.body.classList.remove("detail-open");
+                document.querySelectorAll(".match-row.selected").forEach((row) => row.classList.remove("selected"));
+            }
+
+            function handleDetailClick(event) {
+                const target = event.target;
+                const chip = target.closest("[data-open-match]");
+                if (chip) { openDetail(chip.dataset.openMatch); return true; }
+                if (target.closest("[data-detail-close]")) { closeDetail(); return true; }
+                const tabButton = target.closest("[data-detail-tab]");
+                if (tabButton && detailState) {
+                    detailState.tab = tabButton.dataset.detailTab;
+                    if (detailState.tab === "form" && !detailState.form) loadDetailData("form");
+                    renderDetail();
+                    return true;
+                }
+                if (target.closest("[data-detail-favorite]") && detailState) {
+                    const match = detailState.match;
+                    const index = favorites.findIndex((f) => f.match_id === match.match_id);
+                    if (index >= 0) favorites.splice(index, 1); else favorites.push(match);
+                    saveFavorites();
+                    renderFavorites();
+                    renderDetail();
+                    return true;
+                }
+                const row = target.closest("[data-match-card]");
+                if (row && !target.closest("a, button, .iddaa-markets") && (row.closest(".groups") || row.closest("#favorite-list"))) {
+                    openDetail(row.dataset.matchId);
+                    return true;
+                }
+                return false;
+            }
+
+            document.querySelectorAll("[data-trend-scroll]").forEach((scroller) => {
+                document.querySelector("[data-trend-prev]").addEventListener("click", () => scroller.scrollBy({ left: -scroller.clientWidth * 0.8 }));
+                document.querySelector("[data-trend-next]").addEventListener("click", () => scroller.scrollBy({ left: scroller.clientWidth * 0.8 }));
+            });
+            document.addEventListener("keydown", (event) => { if (event.key === "Escape" && detailState) closeDetail(); });
 
             renderFavorites();
             if (groupsRoot) {

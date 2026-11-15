@@ -227,4 +227,40 @@
         .brand { font-size: 20px; }
         .page { padding: 14px; }
     }
+
+    /* ---------- spor menüsü (Futbol / Basketbol) ---------- */
+    .sports-bar { background: var(--bg-deep); border-top: 1px solid #1b1b1e; }
+    .sports-inner { position: relative; max-width: 1240px; margin: 0 auto; padding: 0 20px; display: flex; gap: 6px; }
+    .sport-link {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 9px 16px; margin: 6px 0; border-radius: 999px;
+        font-weight: 700; font-size: 13.5px; text-decoration: none; color: var(--text);
+    }
+    .sport-link svg { width: 18px; height: 18px; }
+    .sport-item:hover .sport-link, .sport-item:focus-within .sport-link, .sport-item.open .sport-link { background: var(--card-2); }
+    .sport-item.active .sport-link { background: #fff; color: #111; }
+    .mega {
+        display: none;
+        position: absolute; left: 20px; top: calc(100% - 4px); z-index: 30;
+        width: min(780px, calc(100vw - 40px));
+        padding: 22px 26px 24px;
+        background: #2a2a2e; border-radius: 16px; border: 1px solid #3a3a40;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
+        grid-template-columns: 1.15fr 1fr .9fr; gap: 26px;
+    }
+    .sport-item:hover .mega, .sport-item:focus-within .mega, .sport-item.open .mega { display: grid; }
+    .mega-col h4 { margin: 0 0 10px; font-size: 14px; letter-spacing: -.01em; }
+    .mega-item {
+        display: flex; align-items: center; gap: 12px;
+        padding: 7px 8px; margin: 0 -8px; border-radius: 10px;
+        font-size: 13.5px; font-weight: 600; text-decoration: none; color: #e9e9ee;
+    }
+    .mega-item:hover { background: #38383e; }
+    .mega-logo { width: 22px; height: 22px; flex: none; display: grid; place-items: center; }
+    .mega-logo .team-logo, .mega-logo .logo-fallback { width: 22px; height: 22px; }
+    .mega-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    @media (max-width: 760px) {
+        .sports-inner { padding: 0 14px; overflow-x: auto; }
+        .mega { display: none !important; }
+    }
 </style>
