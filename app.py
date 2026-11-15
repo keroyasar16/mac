@@ -24,6 +24,7 @@ from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
 from match_history import parse_form
 from bot_analysis import basketball_prediction, squad_context, top_scores
+from season_fixtures import parse_season
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
@@ -923,7 +924,17 @@ def fetch_mackolik_modern_matches(sport, day):
 def fetch_daily_matches(sport="football"):
     """Futbol: önce Mackolik, hata verirse Sofascore. Basketbol: Sofascore, hata verirse iddaa.com bülteni."""
     try:
-        matches = fetch_mackolik_modern_matches(sport, today_tr())
+        day = today_tr()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            current = executor.submit(fetch_mackolik_modern_matches, sport, day)
+            previous = executor.submit(fetch_mackolik_modern_matches, sport, day - timedelta(days=1))
+            matches = list(current.result())
+            try:
+                carry = [m for m in previous.result() if m['is_live']]
+            except (requests.RequestException, ValueError):
+                carry = []
+        seen = {m['match_id'] for m in matches}
+        matches.extend(m for m in carry if m['match_id'] not in seen)
         remember_team_logos(sport, matches)
         return matches
     except (requests.RequestException, ValueError):
@@ -1240,8 +1251,14 @@ def live_odds_api():
 
 
 @ttl_cache(60, stale_ttl=0)
-def favorite_history_day(sport, day):
+def archived_favorite_day(sport, day):
     return fetch_mackolik_modern_matches(sport, day)
+
+
+def favorite_history_day(sport, day):
+    if day == today_tr() - timedelta(days=1):
+        return fetch_mackolik_modern_matches(sport, day)
+    return archived_favorite_day(sport, day)
 
 
 @app.route("/api/live-matches", methods=['GET', 'POST'])
@@ -1283,9 +1300,13 @@ def live_matches_api():
             except (requests.RequestException, ValueError):
                 return []
         if previous:
+            known = {str(m['match_id']) for m in favorite_matches}
             with ThreadPoolExecutor(max_workers=3) as executor:
                 for historic in executor.map(historical, sorted(previous, reverse=True)[:7]):
-                    favorite_matches.extend(historic)
+                    for item in historic:
+                        if str(item['match_id']) not in known:
+                            favorite_matches.append(item)
+                            known.add(str(item['match_id']))
     league_key = request.args.get('lig', '').strip()
     search_text = fold_text(request.args.get('ara', ''))
     spec = next((item for item in SPORT_MENU[sport]['leagues'] if item['key'] == league_key), None)
@@ -3250,12 +3271,92 @@ def team_search_redirect():
     name = request.args.get("team", "").strip()
     if not name:
         return redirect("/")
-    return redirect(f"/takim/{quote(name, safe='')}")
+    sport = request.args.get('sport', 'football')
+    return redirect(f"/takim/{quote(name, safe='')}?sport={sport if sport in SPORT_TYPES else 'football'}")
 
 
 @app.route("/takim/<path:team_name>")
 def team_page(team_name):
+    sport = request.args.get('sport', 'football')
+    source_id = request.args.get('team_id', '')
+    if not source_id and sport in SPORT_TYPES:
+        try:
+            source_id = resolve_season_team(sport, team_name)
+        except (requests.RequestException, ValueError):
+            source_id = ''
+    if sport in SPORT_TYPES and re.fullmatch(r'[a-z0-9]+', source_id):
+        try:
+            season = fetch_team_season(sport, source_id, team_name)
+            return render_template('season.html', season=season, error=None, sport=sport,
+                                   team_name=team_name, current_sport=sport)
+        except (requests.RequestException, ValueError):
+            return render_template('season.html', season=None, error='Fikstür şu anda yüklenemedi.',
+                                   sport=sport, team_name=team_name, current_sport=sport)
+    if sport == 'basketball':
+        return render_template('season.html', season=None, error='Takım bulunamadı.', sport=sport,
+                               team_name=team_name, current_sport=sport)
     return render_team_page(team_name)
+
+
+@ttl_cache(3600, stale_ttl=0)
+def resolve_season_team(sport, name):
+    if sport == 'basketball':
+        for day in (today_tr(), today_tr() - timedelta(days=1)):
+            matches = fetch_mackolik_modern_matches(sport, day)
+            ids = {m[side + '_source_id'] for m in matches for side in ('home', 'away')
+                   if same_team_name(m[side], name)}
+            if len(ids) == 1:
+                return ids.pop()
+    response = mackolik_get('https://www.mackolik.com/ajax/search', params={'keywords': name},
+                            attempts=1, headers=mackolik_headers(), timeout=(3.05, 8))
+    response.raise_for_status()
+    candidates = (((response.json().get('data') or {}).get('results') or {}).get('contestants') or [])
+    ids = {str(c['id']) for c in candidates if c.get('sport') == ('Basketball' if sport == 'basketball' else 'Soccer')
+           and c.get('id') and same_team_name(c.get('displayName') or c.get('name') or '', name)}
+    if len(ids) != 1:
+        raise ValueError('Takım eşleştirilemedi.')
+    return ids.pop()
+
+
+@shared_refresh
+@ttl_cache(60, stale_ttl=0)
+def fetch_team_season(sport, team_id, team_name):
+    if sport not in SPORT_TYPES or not re.fullmatch(r'[a-z0-9]+', team_id):
+        raise ValueError('Geçersiz takım.')
+    prefix = '/basketbol' if sport == 'basketball' else ''
+    address = f'https://www.mackolik.com{prefix}/takim/{quote(team_name, safe="")}/ma%C3%A7lar/{team_id}'
+    response = mackolik_get(address, attempts=1, headers=mackolik_headers(), timeout=(3.05, 10))
+    response.raise_for_status()
+    return parse_season(response.text, sport, team_id, team_name)
+
+
+@app.route('/api/match/<sport>/<path:match_id>/season')
+def match_season_api(sport, match_id):
+    if sport not in SPORT_TYPES:
+        return jsonify({'available': False, 'message': 'Maç bulunamadı.'}), 404
+    try:
+        match = lookup_match(sport, match_id)
+        if not match:
+            raise ValueError('Maç bulunamadı.')
+        def load(side):
+            try:
+                return fetch_team_season(sport, match[side + '_source_id'], match[side])
+            except (requests.RequestException, ValueError, KeyError):
+                return {'team': match[side], 'results': [], 'summary': {}, 'unavailable': True}
+        def head_to_head():
+            try:
+                return fetch_mackolik_form(sport, match['mackolik_url'], match['match_id'], match['date'], match['time'],
+                        match['home'], match['away'], match['home_source_id'], match['away_source_id']).get('h2h', [])
+            except (requests.RequestException, ValueError, KeyError):
+                return []
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            home_future, away_future, h2h_future = executor.submit(load, 'home'), executor.submit(load, 'away'), executor.submit(head_to_head)
+            home, away, h2h = home_future.result(), away_future.result(), h2h_future.result()
+        response = jsonify({'available': True, 'home': home, 'away': away, 'h2h': h2h, 'scope': 'season'})
+    except (requests.RequestException, ValueError):
+        response = jsonify({'available': False, 'message': 'Sezon maçları henüz mevcut değil.'})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.route("/")

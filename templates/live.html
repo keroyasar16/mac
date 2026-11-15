@@ -251,7 +251,7 @@
 
     {% macro row(match) %}
         {% set sc = (match.score or '').split('-') %}
-        <article class="match-row {{ match.match_status }}" data-match-card data-match-id="{{ match.match_id }}" data-order="{{ match.order }}" data-league-order="{{ league_order.get(match.league_label, 0) }}" data-iddaa-event-id="{{ match.iddaa_event_id }}" data-home="{{ match.home }}" data-away="{{ match.away }}" data-home-logo="{{ match.home_logo }}" data-away-logo="{{ match.away_logo }}" data-country="{{ match.country }}" data-league="{{ match.league }}" data-league-label="{{ match.league_label }}" data-date="{{ match.date }}" data-time="{{ match.time }}" data-score="{{ match.score }}" data-is-live="{{ match.is_live|lower }}" data-is-finished="{{ match.is_finished|lower }}" data-match-status="{{ match.match_status }}" data-status-label="{{ match.status_label }}">
+        <article class="match-row {{ match.match_status }}" data-match-card data-match-id="{{ match.match_id }}" data-order="{{ match.order }}" data-league-order="{{ league_order.get(match.league_label, 0) }}" data-iddaa-event-id="{{ match.iddaa_event_id }}" data-home="{{ match.home }}" data-away="{{ match.away }}" data-home-logo="{{ match.home_logo }}" data-away-logo="{{ match.away_logo }}" data-home-source-id="{{ match.home_source_id }}" data-away-source-id="{{ match.away_source_id }}" data-country="{{ match.country }}" data-league="{{ match.league }}" data-league-label="{{ match.league_label }}" data-date="{{ match.date }}" data-time="{{ match.time }}" data-score="{{ match.score }}" data-is-live="{{ match.is_live|lower }}" data-is-finished="{{ match.is_finished|lower }}" data-match-status="{{ match.match_status }}" data-status-label="{{ match.status_label }}">
             <div class="row-main">
                 <div class="m-time">
                     <span class="m-clock">{{ match.status_label if match.is_live else (match.time or '—') }}</span>
@@ -260,12 +260,12 @@
                 <div class="m-teams">
                     <div class="m-team">
                         {% if match.home_logo %}<img class="team-logo" src="{{ match.home_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.home|urlencode }}">{{ match.home }}</a>{% else %}<span class="name">{{ match.home }}</span>{% endif %}
+                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.home|urlencode }}?sport={{ sport }}&team_id={{ match.home_source_id }}">{{ match.home }}</a>{% else %}<span class="name">{{ match.home }}</span>{% endif %}
                         <b class="m-score" data-score-home>{{ sc[0]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                     <div class="m-team">
                         {% if match.away_logo %}<img class="team-logo" src="{{ match.away_logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}
-                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.away|urlencode }}">{{ match.away }}</a>{% else %}<span class="name">{{ match.away }}</span>{% endif %}
+                        {% if sport == 'football' %}<a class="name team-link" href="/takim/{{ match.away|urlencode }}?sport={{ sport }}&team_id={{ match.away_source_id }}">{{ match.away }}</a>{% else %}<span class="name">{{ match.away }}</span>{% endif %}
                         <b class="m-score" data-score-away>{{ sc[1]|trim if (match.is_live or match.is_finished) and sc|length > 1 else '' }}</b>
                     </div>
                 </div>
@@ -435,6 +435,7 @@
                 const d = card.dataset;
                 return {
                     match_id: d.matchId, iddaa_event_id: d.iddaaEventId, home: d.home, away: d.away,
+                    home_source_id: d.homeSourceId, away_source_id: d.awaySourceId,
                     home_logo: d.homeLogo, away_logo: d.awayLogo, markets: iddaaMarkets[d.iddaaEventId] || [],
                     country: d.country, league: d.league, league_label: d.leagueLabel, date: d.date, time: d.time,
                     score: d.score, is_live: d.isLive === "true", is_finished: d.isFinished === "true",
@@ -456,8 +457,8 @@
                     <div class="row-main">
                         <div class="m-time"><span class="m-clock">${esc(match.is_live ? match.status_label : (match.time || "—"))}</span><span class="m-state">${match.is_finished ? "MS" : (status === "postponed" ? "Ertelendi" : "")}</span></div>
                         <div class="m-teams">
-                            <div class="m-team">${logo(match.home_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.home)}">${esc(match.home)}</a><b class="m-score" data-score-home>${esc(homeScore)}</b></div>
-                            <div class="m-team">${logo(match.away_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.away)}">${esc(match.away)}</a><b class="m-score" data-score-away>${esc(awayScore)}</b></div>
+                            <div class="m-team">${logo(match.home_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.home)}?sport=${SPORT}&team_id=${encodeURIComponent(match.home_source_id || "")}">${esc(match.home)}</a><b class="m-score" data-score-home>${esc(homeScore)}</b></div>
+                            <div class="m-team">${logo(match.away_logo)}<a class="name team-link" href="/takim/${encodeURIComponent(match.away)}?sport=${SPORT}&team_id=${encodeURIComponent(match.away_source_id || "")}">${esc(match.away)}</a><b class="m-score" data-score-away>${esc(awayScore)}</b></div>
                         </div>
                         <div class="m-odds"></div>
                         <button class="icon-btn" type="button" data-favorite-toggle aria-pressed="false" aria-label="Favorilere ekle" title="Favorilere ekle">☆</button>
@@ -476,6 +477,7 @@
                 Object.assign(card.dataset, {
                     matchCard: "", matchId: match.match_id, iddaaEventId: match.iddaa_event_id || "", home: match.home,
                     away: match.away, homeLogo: match.home_logo || "", awayLogo: match.away_logo || "",
+                    homeSourceId: match.home_source_id || '', awaySourceId: match.away_source_id || '',
                     country: match.country || "", league: match.league || "",
                     leagueLabel: match.league_label || [match.country, match.league].filter(Boolean).join(" · "),
                     date: match.date || "", time: match.time || "", score: match.score || "",
@@ -628,6 +630,7 @@
                         time: match.time || '', date: match.date || '',
                         home: match.home, away: match.away, iddaaEventId: match.iddaa_event_id || '',
                         homeLogo: match.home_logo || '', awayLogo: match.away_logo || '',
+                        homeSourceId: match.home_source_id || '', awaySourceId: match.away_source_id || '',
                     });
                     card.classList.remove("live", "finished", "upcoming", "postponed");
                     card.classList.add(match.match_status);
@@ -646,7 +649,7 @@
                 updateCounts();
                 const trend = document.querySelector('[data-trend-scroll]');
                 if (trend) {
-                    const selected = favoriteMatches.filter((m) => m.date === payload.day && ['live', 'upcoming'].includes(m.match_status)).slice(0, 14);
+                    const selected = favoriteMatches.filter((m) => (m.date === payload.day || m.is_live) && ['live', 'upcoming'].includes(m.match_status)).slice(0, 14);
                     const keep = new Set(selected.map((m) => String(m.match_id)));
                     trend.querySelectorAll('[data-open-match]').forEach((chip) => { if (!keep.has(chip.dataset.openMatch)) chip.remove(); });
                     selected.forEach((m) => {
@@ -815,8 +818,8 @@
             function teamLogoHtml(url) {
                 return url ? `<img class="team-logo" src="${esc(url)}" alt="" loading="lazy">` : '<span class="logo-fallback"></span>';
             }
-            function teamNameHtml(name) {
-                return SPORT === "football" ? `<a href="/takim/${encodeURIComponent(name)}">${esc(name)}</a>` : `<span>${esc(name)}</span>`;
+            function teamNameHtml(name, id) {
+                return `<a href="/takim/${encodeURIComponent(name)}?sport=${SPORT}&team_id=${encodeURIComponent(id || '')}">${esc(name)}</a>`;
             }
 
             function detailStatus(m) {
@@ -839,9 +842,9 @@
                     <div class="d-top"><span class="d-crumb">${esc(m.country ? `${m.country} › ${m.league}` : m.league_label)}</span><button class="d-close" type="button" data-detail-close aria-label="Kapat">✕</button></div>
                     <div class="d-date"><span class="chip">${esc(m.date)} • ${esc(m.time || "—")}</span></div>
                     <div class="d-teams">
-                        <div class="d-team"><button class="icon-btn d-star" type="button" data-detail-favorite aria-pressed="${isFav}" aria-label="Favorilere ekle">${isFav ? "★" : "☆"}</button>${teamLogoHtml(m.home_logo)}${teamNameHtml(m.home)}</div>
+                        <div class="d-team"><button class="icon-btn d-star" type="button" data-detail-favorite aria-pressed="${isFav}" aria-label="Favorilere ekle">${isFav ? "★" : "☆"}</button>${teamLogoHtml(m.home_logo)}${teamNameHtml(m.home, m.home_source_id)}</div>
                         <div class="d-center ${m.is_live ? "live" : ""}"><div class="d-score">${showScore ? `${esc(parts[0])} - ${esc(parts[1])}` : esc(m.time || "—")}</div><div class="d-status">${esc(detailStatus(m))}</div></div>
-                        <div class="d-team">${teamLogoHtml(m.away_logo)}${teamNameHtml(m.away)}</div>
+                        <div class="d-team">${teamLogoHtml(m.away_logo)}${teamNameHtml(m.away, m.away_source_id)}</div>
                     </div>
                     <nav class="d-tabs" role="tablist">${tabs.map(([key, label]) => `<button class="d-tab" type="button" role="tab" data-detail-tab="${key}" aria-selected="${detailState.tab === key}">${label}</button>`).join("")}</nav>
                     <div class="d-body" id="d-body"></div>`;
@@ -865,8 +868,9 @@
             }
 
             function formHtml(block) {
-                const dots = block.results.map((r) => `<span class="fd ${r.result}" title="${esc(r.home)} ${esc(r.score)} ${esc(r.away)}">${r.result}</span>`).join("");
-                const rows = block.results.slice().reverse().map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score)}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("");
+                if (block.unavailable) return `<div class="d-card"><h4>${esc(block.team)}</h4><p class="d-note">Sezon fikstürü şu anda yüklenemedi.</p></div>`;
+                const dots = block.results.filter((r) => r.result).slice(-5).map((r) => `<span class="fd ${r.result}" title="${esc(r.home)} ${esc(r.score)} ${esc(r.away)}">${r.result}</span>`).join("");
+                const rows = (block.scope === "season" ? block.results : block.results.slice().reverse()).map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score || r.time || "?")}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("");
                 return `<div class="d-card"><div class="form-line"><span>${esc(block.team)}</span><span class="form-dots">${dots || "—"}</span></div>${rows || '<p class="d-note">Oynanmış maç verisi bulunamadı.</p>'}</div>`;
             }
 
@@ -945,7 +949,7 @@
                     const form = detailState.form;
                     if (!form) body.innerHTML = '<div class="d-card"><p class="d-loading">Takım geçmişi yükleniyor…</p></div>';
                     else if (!form.available) body.innerHTML = `<div class="d-card"><p class="d-note">${esc(form.message || "Veri alınamadı.")}</p></div>`;
-                    else body.innerHTML = `${formHtml(form.home)}${formHtml(form.away)}<div class="d-card"><h4>Aralarındaki maçlar</h4>${form.h2h.length ? form.h2h.map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score)}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("") : '<p class="d-note">Erişilebilir eski karşılaşma bulunamadı.</p>'}</div>`;
+                    else body.innerHTML = `${formHtml(form.home)}${formHtml(form.away)}<div class="d-card"><h4>Aralarındaki maçlar</h4>${form.h2h.length ? form.h2h.map((r) => `<div class="res-row"><span>${esc(r.home)} <b>${esc(r.score || r.time || "?")}</b> ${esc(r.away)}</span><span>${esc(r.date)}</span></div>`).join("") : '<p class="d-note">Erişilebilir eski karşılaşma bulunamadı.</p>'}</div>`;
                 } else {
                     body.replaceChildren();
                     const card = document.createElement("div");
@@ -964,7 +968,7 @@
                 if (state.pending[kind]) return;
                 state.pending[kind] = true;
                 try {
-                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+                    const response = await fetch(`/api/match/${SPORT}/${encodeURIComponent(state.id)}/${kind === "form" ? "season" : kind}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     const data = await response.json();
                     if (detailState !== state) return;
@@ -1007,7 +1011,7 @@
                         detailState.lastRefresh = now;
                         loadDetailData("details");
                         if (detailState.tab === "lineups") loadDetailData("lineups");
-                        if (detailState.tab === "form" && !detailState.form?.available) loadDetailData("form");
+                        if (detailState.tab === "form" && (!detailState.lastSeasonRefresh || now - detailState.lastSeasonRefresh >= 60000)) { detailState.lastSeasonRefresh = now; loadDetailData("form"); }
                     }
                 }, 1000);
                 detailPanel.scrollTop = 0;

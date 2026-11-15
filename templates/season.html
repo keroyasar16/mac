@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ team_name }} · Sezon maçları | goalcheck</title>
+{% include '_theme.html' %}
+<style>
+.season-wrap{max-width:1000px;margin:auto}.season-heading{padding:22px}.season-heading h1{margin:0 0 10px}
+.season-filter{display:flex;gap:8px;flex-wrap:wrap;padding:16px}.season-filter button{padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card-2)}
+.season-filter button[aria-pressed=true]{background:var(--accent);color:white}.season-list{padding:0 16px 16px}
+.season-row{display:grid;grid-template-columns:105px 1fr 80px 1fr 24px;gap:12px;align-items:center;padding:14px 4px;border-top:1px solid var(--line)}
+.season-row[hidden]{display:none}.season-row time{font-size:12px;color:var(--muted)}.season-row .home{text-align:right}.season-row a{text-decoration:none}.season-row b{text-align:center}
+.season-result{font-size:11px;color:var(--muted)}.season-row.live{color:var(--live)}
+@media(max-width:600px){.season-row{grid-template-columns:65px 1fr 55px 1fr 16px;gap:6px;font-size:12px}.season-row time{font-size:10px}}
+</style></head><body>{% set active_page='matches' %}{% include '_header.html' %}
+<main class="page"><div class="season-wrap"><section class="card">
+<div class="season-heading"><h1>{{ team_name }}</h1><span class="chip accent">Sezon fikstürü</span>
+{% if season %}<span class="chip">{{ season.results|length }} maç</span><span class="chip">{{ season.summary.wins }}G · {{ season.summary.draws }}B · {{ season.summary.losses }}M</span>{% endif %}</div>
+{% if error %}<p class="message">{{ error }}</p>{% else %}
+<nav class="season-filter" aria-label="Fikstür filtresi"><button data-filter="all" aria-pressed="true">Tüm sezon</button><button data-filter="played" aria-pressed="false">Oynanan</button><button data-filter="upcoming" aria-pressed="false">Oynanacak</button></nav>
+<div class="season-list">
+{% for m in season.results %}<article class="season-row {{ 'live' if m.is_live }}" data-match-id="{{ m.match_id }}" data-state="{{ 'played' if m.played else 'upcoming' }}">
+<time>{{ m.date }}<br>{{ m.time }}</time>
+<a class="home" href="/takim/{{ m.home|urlencode }}?sport={{ sport }}&team_id={{ m.home_source_id }}">{{ m.home }}</a>
+<b data-season-score>{{ m.score or '—' }}{% if m.is_live %}<br><small>Canlı</small>{% endif %}</b>
+<a href="/takim/{{ m.away|urlencode }}?sport={{ sport }}&team_id={{ m.away_source_id }}">{{ m.away }}</a><span class="season-result">{{ m.result }}</span>
+</article>{% else %}<p class="empty">Bu sezon için maç bulunamadı.</p>{% endfor %}
+</div>{% endif %}</section></div></main>
+<script>document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListener('click',()=>{
+document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+document.querySelectorAll('[data-state]').forEach(row=>{row.hidden=button.dataset.filter!=='all'&&row.dataset.state!==button.dataset.filter;});
+}));
+let updating=false;
+async function refreshSeasonLive(){
+ if(updating||document.hidden)return;updating=true;
+ try{const response=await fetch('/api/live-matches?sport={{ sport }}',{cache:'no-store',signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw new Error('unavailable');const data=await response.json();
+ for(const m of data.matches){const row=document.querySelector(`[data-match-id="${CSS.escape(String(m.match_id))}"]`);if(!row)continue;
+ row.querySelector('[data-season-score]').textContent=m.score||'—';row.classList.toggle('live',!!m.is_live);
+ row.dataset.state=m.is_finished?'played':'upcoming';
+ const filter=document.querySelector('[data-filter][aria-pressed="true"]')?.dataset.filter||'all';
+ row.hidden=filter!=='all'&&row.dataset.state!==filter;}
+ }catch{}finally{updating=false;}
+}
+refreshSeasonLive();setInterval(refreshSeasonLive,1000);
+</script></body></html>
