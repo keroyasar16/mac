@@ -362,7 +362,7 @@
                         <div class="card-head"><h3>Bilgi</h3></div>
                         <ul class="info-list">
                             <li>Futbol ve basketbol maçları Maçkolik'ten alınır; kaynak yanıt vermezse yedek kaynak denenir. Bir maça tıklayınca ayrıntıları sağda açılır. Bugün maçı olmayan liglerin listesi boş olabilir.</li>
-                            <li>Skorlar 10 saniyede bir yenilenir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
+                            <li>Canl? skorlar saniyede bir kontrol edilir. <span id="live-update-status" role="status">Canlı veri bekleniyor…</span></li>
                             <li>Oranlar iddaa.com’dan alınır ve değişebilir; canlı maçların oranları 15 saniyede bir yenilenir. Takım adına tıklayınca takımın sayfası açılır. <a href="/iddaa-bot">İddaa tahmin botu →</a></li>
                         </ul>
                     </section>
@@ -378,6 +378,7 @@
 
     <script type="application/json" id="iddaa-markets-data">{{ iddaa_markets|tojson }}</script>
     <script type="application/json" id="featured-data">{{ featured|tojson }}</script>
+    <script src="{{ url_for('static', filename='favorite-sync.js', v='20261115-2') }}"></script>
     <script>
         (() => {
             const storageKey = "maccek-favorite-matches";
@@ -392,6 +393,7 @@
             const liveUpdateStatus = document.getElementById("live-update-status");
             const groupsRoot = document.getElementById("groups");
             let favorites = [];
+            let latestMatchData = new Map();
 
             const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => (
                 { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -522,10 +524,12 @@
             }
 
             function renderFavorites() {
-                favoriteList.replaceChildren();
+                const existing = new Map([...favoriteList.querySelectorAll('[data-match-card]')].map((card) => [card.dataset.matchId, card]));
+                const keep = new Set(favorites.map((m) => String(m.match_id)));
+                existing.forEach((card, id) => { if (!keep.has(id)) card.remove(); });
                 favoriteEmpty.hidden = favorites.length > 0;
                 favoriteCount.textContent = `${favorites.length} maç`;
-                favorites.forEach((match) => favoriteList.append(makeFavoriteCard(match)));
+                favorites.forEach((match) => { if (!existing.has(String(match.match_id))) favoriteList.append(makeFavoriteCard(match)); });
                 document.querySelectorAll("[data-favorite-toggle]").forEach((button) => {
                     const card = button.closest("[data-match-card]");
                     const isFavorite = favorites.some((m) => m.match_id === card.dataset.matchId);
@@ -595,11 +599,19 @@
 
             function applyLiveUpdates(payload) {
                 if (payload.day && payload.day !== {{ today|tojson }}) { window.location.reload(); return; }
-                const updates = new Map(payload.matches.map((m) => [String(m.match_id), m]));
+                const favoriteMatches = payload.favorite_matches || payload.matches;
+                latestMatchData = new Map(favoriteMatches.map((m) => [String(m.match_id), m]));
+                const before = JSON.stringify(favorites);
+                favorites = GoalcheckFavorites.sync(favorites, favoriteMatches);
+                if (JSON.stringify(favorites) !== before) saveFavorites();
+                renderFavorites();
+                const updates = new Map(favoriteMatches.map((m) => [String(m.match_id), m]));
+                const visibleIds = new Set(payload.matches.map((m) => String(m.match_id)));
                 const leagues = new Map();
+                const existingRows = new Set([...document.querySelectorAll('.groups [data-match-card]')].map((card) => card.dataset.matchId));
                 payload.matches.forEach((match, order) => {
                     if (!leagues.has(match.league_label)) leagues.set(match.league_label, leagues.size);
-                    if (!groupsRoot || groupsRoot.querySelector(`[data-match-id="${CSS.escape(String(match.match_id))}"]`)) return;
+                    if (!groupsRoot || existingRows.has(String(match.match_id))) return;
                     const block = leagueBlock(groupKey(match.match_status), match.league_label, leagues.get(match.league_label));
                     const card = makeFavoriteCard(match);
                     card.dataset.order = String(order);
@@ -608,11 +620,14 @@
                 });
                 document.querySelectorAll("[data-match-card]").forEach((card) => {
                     const match = updates.get(card.dataset.matchId);
+                    if (card.closest('.groups') && !visibleIds.has(card.dataset.matchId)) { card.remove(); return; }
                     if (!match) { if (card.closest('.groups')) card.remove(); return; }
                     Object.assign(card.dataset, {
                         score: match.score, isLive: String(match.is_live), isFinished: String(match.is_finished),
                         matchStatus: match.match_status, statusLabel: match.status_label,
                         time: match.time || '', date: match.date || '',
+                        home: match.home, away: match.away, iddaaEventId: match.iddaa_event_id || '',
+                        homeLogo: match.home_logo || '', awayLogo: match.away_logo || '',
                     });
                     card.classList.remove("live", "finished", "upcoming", "postponed");
                     card.classList.add(match.match_status);
@@ -623,7 +638,30 @@
                     card.querySelector(".m-state").textContent = match.is_finished ? "MS" : (match.match_status === "postponed" ? "Ertelendi" : "");
                     placeCard(card);
                 });
+                favorites.forEach((favorite) => {
+                    if (favorite.favorite_fresh !== false) return;
+                    const card = favoriteList.querySelector(`[data-match-id="${CSS.escape(String(favorite.match_id))}"]`);
+                    if (card) { card.classList.remove('live'); card.querySelector('.m-state').textContent = 'Güncelleme bekleniyor'; }
+                });
                 updateCounts();
+                const trend = document.querySelector('[data-trend-scroll]');
+                if (trend) {
+                    const selected = favoriteMatches.filter((m) => m.date === payload.day && ['live', 'upcoming'].includes(m.match_status)).slice(0, 14);
+                    const keep = new Set(selected.map((m) => String(m.match_id)));
+                    trend.querySelectorAll('[data-open-match]').forEach((chip) => { if (!keep.has(chip.dataset.openMatch)) chip.remove(); });
+                    selected.forEach((m) => {
+                        let chip = trend.querySelector(`[data-open-match="${CSS.escape(String(m.match_id))}"]`);
+                        if (!chip) {
+                            chip = document.createElement('button'); chip.type = 'button'; chip.className = 'trend-chip';
+                            chip.dataset.openMatch = m.match_id;
+                            chip.innerHTML = `${teamLogoHtml(m.home_logo)}<span class="t"></span>${teamLogoHtml(m.away_logo)}`;
+                            trend.append(chip);
+                        }
+                        chip.title = `${m.home} - ${m.away} · ${m.league_label}`;
+                        chip.classList.toggle('live', !!m.is_live);
+                        chip.querySelector('.t').textContent = (m.is_live && m.score) ? m.score : m.time;
+                    });
+                }
                 if (detailState) renderDetail();
                 liveUpdateStatus.textContent = `Son güncelleme: ${new Date(payload.updated_at).toLocaleTimeString("tr-TR")}`;
             }
@@ -635,7 +673,7 @@
                 try {
                     const params = new URLSearchParams(window.location.search);
                     params.set('sport', SPORT);
-                    const response = await fetch(`/api/live-matches?${params}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
+                    const response = await fetch(`/api/live-matches?${params}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ favorites: favorites.map(({ match_id, date, iddaa_event_id, home, away, time }) => ({ match_id, date, iddaa_event_id, home, away, time })) }), cache: "no-store", signal: AbortSignal.timeout(20000) });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     applyLiveUpdates(await response.json());
                 } catch {
@@ -708,10 +746,10 @@
             let liveOddsInProgress = false;
             async function refreshLiveOdds() {
                 if (liveOddsInProgress || document.hidden) return;
-                if (!document.querySelector(".match-row.live")) return;
+                if (!document.querySelector(".match-row")) return;
                 liveOddsInProgress = true;
                 try {
-                    const response = await fetch(`/api/live-odds?sport=${SPORT}`, { cache: "no-store" });
+                    const response = await fetch(`/api/live-odds?sport=${SPORT}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                     applyLiveOdds(await response.json());
                 } catch {
@@ -757,6 +795,8 @@
             const fold = (t) => String(t || "").toLowerCase().replace(/ı/g, "i").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
             function findMatch(matchId) {
+                const latest = latestMatchData.get(String(matchId));
+                if (latest) return { ...latest, markets: iddaaMarkets[latest.iddaa_event_id] || latest.markets || [] };
                 const card = [...document.querySelectorAll("[data-match-card]")].find((c) => c.dataset.matchId === matchId && c.closest(".groups"));
                 if (card) return matchData(card);
                 const f = featuredData.find((m) => String(m.match_id) === matchId);
@@ -962,10 +1002,14 @@
                 detailTimer = window.setInterval(() => {
                     if (!detailState) return;
                     const current = findMatch(detailState.id) || detailState.match;
-                    loadDetailData("details");
-                    if (detailState.tab === "lineups") loadDetailData("lineups");
-                    if (detailState.tab === "form" && !detailState.form?.available) loadDetailData("form");
-                }, 20000);
+                    const now = Date.now();
+                    if (current.is_live || !detailState.lastRefresh || now - detailState.lastRefresh >= 20000) {
+                        detailState.lastRefresh = now;
+                        loadDetailData("details");
+                        if (detailState.tab === "lineups") loadDetailData("lineups");
+                        if (detailState.tab === "form" && !detailState.form?.available) loadDetailData("form");
+                    }
+                }, 1000);
                 detailPanel.scrollTop = 0;
             }
 
@@ -1025,9 +1069,9 @@
             renderFavorites();
             if (groupsRoot) {
                 refreshLiveMatches();
-                window.setInterval(refreshLiveMatches, 10000);
+                window.setInterval(refreshLiveMatches, 1000);
                 refreshLiveOdds();
-                window.setInterval(refreshLiveOdds, 15000);
+                window.setInterval(refreshLiveOdds, 1000);
             }
         })();
     </script>

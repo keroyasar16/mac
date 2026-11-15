@@ -34,7 +34,7 @@ def compress_html_response(response):
     if (
         response.status_code < 200
         or response.status_code >= 300
-        or response.mimetype != "text/html"
+        or response.mimetype not in ("text/html", "application/json")
         or response.headers.get("Content-Encoding")
         or not request.accept_encodings.quality("gzip")
     ):
@@ -210,6 +210,19 @@ def mackolik_get(url, attempts=None, **kwargs):
 
 _TTL_CACHE = {}
 _TTL_LOCK = Lock()
+_REFRESH_LOCKS = {}
+
+
+def shared_refresh(func):
+    """Concurrent browsers reuse a single cache refresh for the same request."""
+    def wrapped(*args):
+        key = (func.__name__, args)
+        with _TTL_LOCK:
+            lock = _REFRESH_LOCKS.setdefault(key, Lock())
+        with lock:
+            return func(*args)
+    wrapped.__name__ = func.__name__
+    return wrapped
 
 
 def ttl_cache(ttl, stale_ttl=6 * 3600):
@@ -271,7 +284,7 @@ def fetch_iddaa_market_config():
     return market_config
 
 
-@ttl_cache(45)
+@ttl_cache(15, stale_ttl=0)
 def fetch_iddaa_events(sport_type=1):
     events = None
     for attempt in range(3):  # iddaa servisi ara sıra boş (null) veri döndürebiliyor
@@ -297,7 +310,8 @@ def fetch_iddaa_events(sport_type=1):
 IDDAA_LIVE_EVENT_TYPE = os.environ.get("IDDAA_LIVE_EVENT_TYPE", "1")
 
 
-@ttl_cache(10, stale_ttl=60)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_iddaa_live_events(sport_type=1):
     response = mackolik_get(
         IDDAA_EVENTS_URL,
@@ -504,7 +518,7 @@ def find_iddaa_event_in_payload(payload, event_id):
     return with_markets[0] if len(with_markets) == 1 and with_markets[0].get("i") in (None, "") else None
 
 
-@ttl_cache(300, stale_ttl=300)
+@ttl_cache(15, stale_ttl=0)
 def fetch_iddaa_event_markets(event_id):
     """Liste servisi bahisleri vermediğinde maçın oranlarını tek maç uç noktalarından almayı dener."""
     try:
@@ -528,6 +542,8 @@ def fetch_iddaa_event_markets(event_id):
     return []
 
 
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_daily_matches_and_markets(sport="football"):
     sport_type = SPORT_TYPES[sport]
     with ThreadPoolExecutor(max_workers=4) as executor:
@@ -631,7 +647,7 @@ def _mackolik_livedata(day):
     return matches
 
 
-@ttl_cache(15, stale_ttl=300)
+@ttl_cache(1, stale_ttl=0)
 def fetch_mackolik_live_and_upcoming_matches():
     return _mackolik_livedata(today_tr())
 
@@ -811,13 +827,13 @@ def sofascore_event_to_daily_match(event, sport="football"):
     }
 
 
-@ttl_cache(30, stale_ttl=900)
+@ttl_cache(1, stale_ttl=0)
 def sofascore_scheduled_events(sport, day):
     payload = sofascore_json(f"/sport/{sport}/scheduled-events/{day.isoformat()}")
     return [event for event in payload.get("events") or [] if isinstance(event, dict)]
 
 
-@ttl_cache(15, stale_ttl=300)
+@ttl_cache(1, stale_ttl=0)
 def fetch_sofascore_daily_matches(sport="football"):
     today = today_tr()
     events = []
@@ -892,7 +908,8 @@ def fetch_iddaa_basketball_matches():
     return matches
 
 
-@ttl_cache(15, stale_ttl=0)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_mackolik_modern_matches(sport, day):
     response = mackolik_get(MODERN_LIVE_URL, attempts=2,
                            params={'sports[]': 'Basketball' if sport == 'basketball' else 'Soccer',
@@ -958,7 +975,7 @@ def sofascore_find_team(slug, requested_name):
     raise ValueError(f"Sofascore'da “{requested_name}” takımı bulunamadı.")
 
 
-@ttl_cache(900, stale_ttl=24 * 3600)
+@ttl_cache(60, stale_ttl=0)
 def sofascore_team_events(team_id):
     events = []
     for path in ("last/0", "last/1", "next/0"):
@@ -1206,7 +1223,7 @@ def live_odds_api():
     odds = {}
     for match in matches:
         event_id = match.get("iddaa_event_id")
-        if not match["is_live"] or not event_id:
+        if not event_id:
             continue
         event_markets = markets.get(event_id, [])
         odds[match["match_id"]] = {
@@ -1221,7 +1238,12 @@ def live_odds_api():
     return response
 
 
-@app.route("/api/live-matches")
+@ttl_cache(60, stale_ttl=0)
+def favorite_history_day(sport, day):
+    return fetch_mackolik_modern_matches(sport, day)
+
+
+@app.route("/api/live-matches", methods=['GET', 'POST'])
 def live_matches_api():
     sport = request.args.get("sport", "football")
     if sport not in SPORT_TYPES:
@@ -1235,6 +1257,34 @@ def live_matches_api():
         app.logger.warning("Canlı Mackolik verisi çözümlenemedi.")
         return jsonify({"error": "Canlı maç verisi şu anda okunamıyor."}), 502
 
+    favorite_matches = list(matches)
+    body = request.get_json(silent=True) or {} if request.method == 'POST' else {}
+    saved = body.get('favorites', []) if isinstance(body, dict) else []
+    if isinstance(saved, list):
+        previous = set()
+        for item in saved[:100]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                day = datetime.strptime(str(item.get('date', '')), '%d.%m.%Y').date()
+            except ValueError:
+                continue
+            if today_tr() - timedelta(days=90) <= day < today_tr():
+                previous.add(day)
+        def historical(day):
+            try:
+                candidates = favorite_history_day(sport, day)
+                return [m for m in candidates if any(isinstance(f, dict) and f.get('date') == m['date'] and
+                        (str(f.get('match_id')) == str(m['match_id']) or
+                         (f.get('iddaa_event_id') and str(f['iddaa_event_id']) == str(m.get('iddaa_event_id'))) or
+                         (f.get('home') == m['home'] and f.get('away') == m['away'] and f.get('time') == m['time']))
+                        for f in saved[:100])]
+            except (requests.RequestException, ValueError):
+                return []
+        if previous:
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                for historic in executor.map(historical, sorted(previous, reverse=True)[:7]):
+                    favorite_matches.extend(historic)
     league_key = request.args.get('lig', '').strip()
     search_text = fold_text(request.args.get('ara', ''))
     spec = next((item for item in SPORT_MENU[sport]['leagues'] if item['key'] == league_key), None)
@@ -1247,6 +1297,7 @@ def live_matches_api():
             "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "day": today_tr().strftime('%d.%m.%Y'),
             "matches": matches,
+            "favorite_matches": favorite_matches,
         }
     )
     response.headers["Cache-Control"] = "no-store"
@@ -1260,7 +1311,7 @@ def health_check():
     return response
 
 
-@ttl_cache(6 * 3600, stale_ttl=3 * 24 * 3600)
+@ttl_cache(60, stale_ttl=0)
 def fetch_mackolik_team_matches(slug, requested_name):
     search_response = mackolik_get(
         MACKOLIK_SEARCH_URL,
@@ -1357,7 +1408,8 @@ def fetch_mackolik_team_matches(slug, requested_name):
     return team_matches
 
 
-@ttl_cache(20, stale_ttl=0)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_match_statistics(stats_url):
     response = mackolik_get(
         stats_url,
@@ -2937,7 +2989,8 @@ def normalize_sofascore_statistics(payload):
     return groups
 
 
-@ttl_cache(20, stale_ttl=0)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_sofascore_event_details(event_id):
     info, incidents, statistics, failures = {}, [], [], 0
     try:
@@ -2963,7 +3016,8 @@ def fetch_sofascore_event_details(event_id):
     return {"info": info, "incidents": incidents, "statistics": statistics}
 
 
-@ttl_cache(20, stale_ttl=0)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_mackolik_details(sport, match_id, url):
     parsed = urlparse(url)
     prefix = '/basketbol' if sport == 'basketball' else ''
@@ -3045,7 +3099,8 @@ def match_lineups_api(sport, match_id):
     return response
 
 
-@ttl_cache(20, stale_ttl=0)
+@shared_refresh
+@ttl_cache(1, stale_ttl=0)
 def fetch_mackolik_lineups(match_id, day, kickoff, code):
     match = {'match_id': match_id, 'date': day, 'time': kickoff, 'iddaa_event_id': code}
     return mackolik_fetch_lineups(match, mackolik_get, mackolik_headers())
