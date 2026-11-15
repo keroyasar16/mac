@@ -23,6 +23,7 @@ from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
 from match_history import parse_form
+from bot_analysis import basketball_prediction, squad_context, top_scores
 
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
@@ -2137,23 +2138,22 @@ def cache_analysis(match_id, match, prediction, markets):
     }
 
 
-def get_cached_analysis(match_id):
-    entry = _ANALYSIS_CACHE.get(match_id)
+def get_cached_analysis(match_id, sport='football'):
+    cache_key = sport + ':' + match_id
+    entry = _ANALYSIS_CACHE.get(cache_key)
     if entry and time.time() - entry["time"] <= ANALYSIS_CACHE_SECONDS:
         return entry
-    daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
-    if odds_error is not None:
-        raise odds_error
+    daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets(sport)
     match = next((m for m in daily_matches if m["match_id"] == match_id), None)
     if match is None:
         raise ValueError("Maç bulunamadı. Lütfen maçı yeniden seçip analiz oluşturun.")
-    prediction, markets = analyze_mackolik_fixture(match)
-    cache_analysis(match_id, match, prediction, markets)
-    return _ANALYSIS_CACHE[match_id]
+    prediction, markets = analyze_sports_fixture(match, sport, iddaa_markets.get(match.get('iddaa_event_id'), []))
+    cache_analysis(cache_key, match, prediction, markets)
+    return _ANALYSIS_CACHE[cache_key]
 
 
 def _format_percent(value):
-    text = f"{abs(value):.1f}".replace(".", ",")
+    text = str(round(abs(value)))
     return f"-%{text}" if value < 0 else f"%{text}"
 
 
@@ -2245,8 +2245,8 @@ def build_chat_reply(prediction, markets, message):
     home = prediction["home_team"]
     away = prediction["away_team"]
     scores = prediction["full_time_scores"]
-    home_xg = prediction["home_expected_goals"]
-    away_xg = prediction["away_expected_goals"]
+    home_xg = round(prediction["home_expected_goals"])
+    away_xg = round(prediction["away_expected_goals"])
     legs = parse_bet_legs(message, home, away)
     normalized = normalized_market_text(message)
 
@@ -2403,13 +2403,74 @@ def iddaa_bot_chat():
     if not match_id or not message:
         return jsonify({"error": "Lütfen önce bir maç analizi oluşturun ve sorunuzu yazın."}), 400
     try:
-        entry = get_cached_analysis(match_id)
+        sport = payload.get('sport', 'football')
+        if sport not in SPORT_TYPES:
+            raise ValueError('Geçersiz spor seçimi.')
+        entry = get_cached_analysis(match_id, sport)
+        p = entry['prediction']
+        normalized = fold_text(message)
+        if 'skor' in normalized:
+            return jsonify({'reply': '\n'.join(f"{s['home']} - {s['away']}: {s['probability']}" for s in p['score_predictions'])})
+        if any(word in normalized for word in ('kadro', 'sakat', 'dizilis')):
+            return jsonify({'reply': '\n'.join(c['name'] + ': ' + c['analysis'] +
+                    (' Eksikler: ' + ', '.join(c['absences']) if c['absences'] else ' Sakatlık bilgisi paylaşılmadı.')
+                    for c in p.get('squad_context', {}).values())})
+        if sport == 'basketball':
+            pick = p['recommended']
+            return jsonify({'reply': f"Model maç sonucu tahmini: {pick['option']} (%{pick['probability']}).\n" +
+                            '\n'.join(f"{s['home']} - {s['away']}: {s['probability']}" for s in p['score_predictions'])})
         return jsonify(build_chat_reply(entry["prediction"], entry["markets"], message))
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
     except requests.RequestException:
         app.logger.warning("İddaa botu sohbeti için veri alınamadı.", exc_info=True)
         return jsonify({"error": "Maç verilerine şu anda erişilemiyor. Lütfen tekrar deneyin."}), 502
+
+
+def analyze_sports_fixture(match, sport, markets):
+    context = {side: {'name': match[side], 'players': [], 'absences': [], 'formation': '',
+                     'confirmed': False, 'absence_status': 'Bilgi paylaşılmadı',
+                     'analysis': 'Kadro bilgisi henüz paylaşılmadı.'} for side in ('home', 'away')}
+    try:
+        history = fetch_mackolik_form(sport, match['mackolik_url'], match['match_id'], match['date'], match['time'],
+                                      match['home'], match['away'], match.get('home_source_id', ''), match.get('away_source_id', ''))
+    except (requests.RequestException, ValueError, KeyError):
+        if sport == 'basketball':
+            raise ValueError('Analiz için yeterli geçmiş maç bulunamadı.')
+        prediction, markets = analyze_mackolik_fixture(match)
+    else:
+        if sport == 'basketball':
+            prediction = basketball_prediction(match, history)
+            # Only an explicitly matched moneyline market may supply displayed odds.
+            moneyline = next((m for m in markets if 'mac sonucu' in normalized_market_text(m.get('name', ''))
+                              and len(m.get('options', [])) == 2 and not any(t in normalized_market_text(m.get('name', ''))
+                              for t in ('periyot', 'yari', 'handikap'))), None)
+            if moneyline:
+                for pick in prediction['alternatives']:
+                    label = '1' if pick['option'] == match['home'] else '2'
+                    option = next((o for o in moneyline['options'] if normalized_market_text(o.get('name', ''))
+                                   in (label, normalized_market_text(pick['option']))), None)
+                    if option:
+                        pick['odd'] = option.get('odd', '—')
+        else:
+            def to_history(side):
+                result = {}
+                for row in history[side]['results']:
+                    day = datetime.strptime(row['date'], '%d.%m.%Y').date()
+                    result.setdefault(day, []).append({**row, 'date': day, 'played': True,
+                        'match_id': row['date'] + ':' + row['home'] + ':' + row['away']})
+                return result
+            prediction = recommend_iddaa_bet(match['home'], match['away'], to_history('home'),
+                                            to_history('away'), match_kickoff(match).date(), markets)
+    try:
+        response = mackolik_get(match['mackolik_url'], attempts=1, headers=mackolik_headers(), timeout=(3.05, 8))
+        response.raise_for_status()
+        context = squad_context(response.text, match, sport)
+    except (requests.RequestException, ValueError, KeyError):
+        pass
+    prediction.update(sport=sport, squad_context=context)
+    prediction['score_predictions'] = top_scores(prediction['full_time_scores'])
+    return prediction, markets
 
 
 @app.route("/iddaa-bot", methods=["GET", "POST"])
@@ -2419,11 +2480,12 @@ def iddaa_bot():
     page_error = None
     prediction = None
     selected_match_id = request.form.get("match_id", "")
+    sport = request.values.get('sport', 'football')
+    if sport not in SPORT_TYPES:
+        sport = 'football'
     markets = []
     try:
-        daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
-        if odds_error is not None:
-            raise odds_error
+        daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets(sport)
         matches = []
         for match in daily_matches:
             event_markets = iddaa_markets.get(match["iddaa_event_id"], [])
@@ -2433,8 +2495,6 @@ def iddaa_bot():
                 reason = "Maç oynandı."
             elif match["match_status"] == "postponed":
                 reason = "Maç ertelendi."
-            elif not match.get("iddaa_event_id"):
-                reason = "iddaa.com bülteninde bu maçla eşleşen karşılaşma bulunamadı."
             else:
                 matches.append({**match, "odds_missing": not has_open_iddaa_option(event_markets)})
                 continue
@@ -2455,8 +2515,9 @@ def iddaa_bot():
             page_error = "Lütfen listeden yaklaşan bir maçı seçin."
         else:
             try:
-                prediction, markets = analyze_mackolik_fixture(match)
-                cache_analysis(match["match_id"], match, prediction, markets)
+                markets = iddaa_markets.get(match.get('iddaa_event_id'), [])
+                prediction, markets = analyze_sports_fixture(match, sport, markets)
+                cache_analysis(sport + ':' + match['match_id'], match, prediction, markets)
             except ValueError as error:
                 page_error = str(error)
             except requests.RequestException as error:
@@ -2487,6 +2548,9 @@ def iddaa_bot():
         markets=markets,
         selected_match_id=selected_match_id,
         today=today_tr().strftime("%d.%m.%Y"),
+        sport=sport,
+        show_scores=request.form.get('action') == 'scores',
+        current_sport=sport,
     )
 
 

@@ -77,25 +77,30 @@
     <main class="page">
         <div class="narrow stack">
             <div>
-                <h1 class="page-title">Maç formuna göre bahis analizi</h1>
-                <p class="page-sub">Son 5 maç, iç saha / deplasman sonuçları ve iki takımın geçmiş karşılaşmaları birlikte değerlendirilir. Oranlar iddaa.com’dan; form verileri Mackolik’ten (erişilemezse Sofascore’dan) alınır.</p>
+                <h1 class="page-title">Futbol ve basketbol maç analizi</h1>
+                <nav class="chat-suggestions" aria-label="Spor seçimi" style="padding:0;margin:12px 0">
+                    <a class="btn {{ 'accent' if sport == 'football' }}" href="/iddaa-bot?sport=football">Futbol</a>
+                    <a class="btn {{ 'accent' if sport == 'basketball' }}" href="/iddaa-bot?sport=basketball">Basketbol</a>
+                </nav>
+                <p class="page-sub">Takımların son maçlarını, kadro durumunu ve olası skorları incele.</p>
             </div>
 
             <section class="card" aria-labelledby="match-selection-title">
                 <div class="card-head">
                     <div>
                         <h2 id="match-selection-title">Analiz edilecek maçı seç</h2>
-                        <p>{{ today }} tarihli, oynanmamış ve açık iddaa seçeneği olan karşılaşmalar (Mackolik sırasıyla).</p>
+                        <p>{{ today }} tarihli, henüz başlamamış {{ 'basketbol' if sport == 'basketball' else 'futbol' }} karşılaşmaları.</p>
                     </div>
                 </div>
                 <form class="match-form" method="post" action="/iddaa-bot">
+                    <input type="hidden" name="sport" value="{{ sport }}">
                     <div class="field">
                         <label for="match-id">Maç</label>
                         <select id="match-id" name="match_id" required>
                             {% if matches %}
                                 <option value="">Bir maç seçin</option>
                             {% else %}
-                                <option value="">Açık iddaa seçeneği olan maç bulunamadı</option>
+                                <option value="">Yaklaşan maç bulunamadı</option>
                             {% endif %}
                             {% for match in matches %}
                                 <option value="{{ match.match_id }}" {% if selected_match_id == match.match_id %}selected{% endif %}>
@@ -105,6 +110,7 @@
                         </select>
                     </div>
                     <button class="btn accent" type="submit" {% if not matches %}disabled{% endif %}>İddaa analizi oluştur</button>
+                    <button class="btn" type="submit" name="action" value="scores" {% if not matches %}disabled{% endif %}>Skor tahmini</button>
                 </form>
                 {% if hidden_matches %}
                     <details class="hidden-matches">
@@ -128,7 +134,7 @@
                     <div class="card-head">
                         <div>
                             <h2 id="recommendation-title">{{ prediction.home_team }} – {{ prediction.away_team }}</h2>
-                            <p>Form verileri ve iddaa.com’un güncel açık oranları karşılaştırıldı.</p>
+                            <p>Son maçlara göre model tahmini ve maç öncesi kadro değerlendirmesi.</p>
                         </div>
                     </div>
                     <div class="recommendation">
@@ -136,27 +142,28 @@
                         <h2>{{ prediction.recommended.market }}</h2>
                         <div class="recommendation-pick">
                             <strong>{{ prediction.recommended.option }}</strong>
-                            <span class="odds-chip">{{ 'adil oran (model) ' if prediction.odds_estimated else 'iddaa oranı ' }}{{ prediction.recommended.odd }}</span>
+                            {% if prediction.recommended.odd != '—' %}<span class="odds-chip">{{ 'adil oran (model) ' if prediction.odds_estimated else 'iddaa oranı ' }}{{ prediction.recommended.odd }}</span>{% endif %}
                         </div>
                         <div class="probability">
-                            <strong>%{{ prediction.recommended.probability }}</strong>
+                            <strong>%{{ prediction.recommended.probability|round|int }}</strong>
                             <span>model olasılığı</span>
                         </div>
                         <div class="recommendation-meta">
                             {% if prediction.odds_estimated %}
                                 <span>iddaa.com bu maç için oran vermiyor; oran, modelin adil oranıdır</span>
-                            {% else %}
+                            {% elif prediction.recommended.implied_probability is not none %}
                                 <span>Oranın ima ettiği olasılık: %{{ prediction.recommended.implied_probability }}</span>
                                 <span>Model beklenen getirisi: %{{ prediction.recommended.edge }}</span>
                             {% endif %}
-                            <span>Beklenen gol: {{ prediction.home_expected_goals }} – {{ prediction.away_expected_goals }}</span>
+                            <span>Beklenen {{ 'sayı' if sport == 'basketball' else 'gol' }}: {{ prediction.home_expected_goals|round|int }} - {{ prediction.away_expected_goals|round|int }}</span>
                         </div>
                     </div>
                     <div class="analysis-grid">
-                        {% for form in [prediction.home_form, prediction.home_venue_form, prediction.away_form, prediction.away_venue_form] %}
+                        {% for form in [prediction.home_form, prediction.home_venue_form, prediction.away_form, prediction.away_venue_form] if form %}
                             <article class="form-card">
                                 <h3>
-                                    {% if loop.index == 1 %}{{ form.team }} · Son 5 maç
+                                    {% if sport == 'basketball' %}{{ form.team }} · Son {{ form.count }} maç
+                                    {% elif loop.index == 1 %}{{ form.team }} · Son 5 maç
                                     {% elif loop.index == 2 %}{{ form.team }} · İç saha son 5
                                     {% elif loop.index == 3 %}{{ form.team }} · Son 5 maç
                                     {% else %}{{ form.team }} · Deplasman son 5{% endif %}
@@ -164,14 +171,41 @@
                                 <p class="form-sequence">{{ form.form }}</p>
                                 <div class="form-meta">
                                     {{ form.count }} maç · {{ form.wins }}G / {{ form.draws }}B / {{ form.losses }}M<br>
-                                    Attığı gol {{ form.goals_for }} · Yediği gol {{ form.goals_against }}
+                                    {{ 'Sayı ortalaması' if sport == 'basketball' else 'Attığı gol' }} {{ form.goals_for|round|int }} · {{ 'Yediği sayı ortalaması' if sport == 'basketball' else 'Yediği gol' }} {{ form.goals_against|round|int }}
                                 </div>
                             </article>
                         {% endfor %}
                     </div>
                 </section>
 
-                <section class="card" aria-labelledby="chat-title" id="bet-chat" data-match-id="{{ selected_match_id }}">
+                <section class="card">
+                    <div class="card-head"><h2>Skor tahminleri</h2><button class="btn accent" type="button" onclick="document.getElementById('score-predictions').hidden = !document.getElementById('score-predictions').hidden">Skor tahmini</button></div>
+                    <div id="score-predictions" {% if not show_scores %}hidden{% endif %}>
+                        <div class="analysis-grid" style="padding-top:16px">
+                            {% for score in prediction.score_predictions %}
+                            <article class="form-card"><strong style="font-size:24px">{{ score.home }} - {{ score.away }}</strong><p>{{ score.probability }}</p></article>
+                            {% endfor %}
+                        </div>
+                        <p class="note">Model tahminidir. Yüzdeler tüm skor dağılımına göredir; bu beş skorun toplamı %100 olmak zorunda değildir. {% if sport == 'basketball' %}Uzatma dahil maç sonu içindir. Küçük olasılıklar “%1’den az” gösterilir.{% endif %}</p>
+                    </div>
+                </section>
+                <section class="card">
+                    <div class="card-head"><h2>Kadro ve maç öncesi durum</h2></div>
+                    <div class="analysis-grid" style="padding-top:16px">
+                        {% for side, context in prediction.squad_context.items() %}
+                        <article class="form-card">
+                            <h3>{{ context.name }}</h3>
+                            <p>{{ context.analysis }}</p>
+                            {% if context.formation %}<p>Diziliş: <strong>{{ context.formation }}</strong></p>{% endif %}
+                            {% if context.players %}<p>{{ context.players|join(', ') }}</p>{% endif %}
+                            <p>Sakat / cezalı: {{ context.absences|join(', ') if context.absences else 'Bilgi paylaşılmadı' }}</p>
+                        </article>
+                        {% endfor %}
+                    </div>
+                    <p class="note">Kadro ve eksikler maç öncesi değerlendirmede gösterilir. Skor yüzdeleri son maç verilerinden hesaplanır; doğrulanmış oyuncu etkisi verisi olmadığında sayısal kadro düzeltmesi uygulanmaz.</p>
+                </section>
+
+                <section class="card" aria-labelledby="chat-title" id="bet-chat" data-match-id="{{ selected_match_id }}" data-sport="{{ sport }}">
                     <div class="card-head">
                         <div>
                             <h2 id="chat-title">Bahis sohbeti</h2>
@@ -179,17 +213,21 @@
                         </div>
                     </div>
                     <div class="chat-log" id="chat-log" aria-live="polite">
-                        <div class="chat-msg bot">Merhaba! {{ prediction.home_team }} – {{ prediction.away_team }} için aklındaki bahsi yaz. Örneğin: “MS1 + KG Var mantıklı mı?”</div>
+                        <div class="chat-msg bot">{{ prediction.home_team }} - {{ prediction.away_team }} için skor tahminini, kadroyu veya sakatlık durumunu sorabilirsin.</div>
                     </div>
                     <form class="chat-form" id="chat-form" autocomplete="off">
                         <input type="text" id="chat-input" maxlength="300" placeholder="Örn: ms1 - karşılıklı gol kombo bahisi mantıklı mı?" aria-label="Bahis sorusu" required>
                         <button class="btn accent" type="submit" id="chat-send">Sor</button>
                     </form>
                     <div class="chat-suggestions">
+                        <button type="button" data-q="Skor tahminleri">Skor tahminleri</button>
+                        <button type="button" data-q="Kadro ve sakatlar">Kadro ve sakatlar</button>
+                        {% if sport == 'football' %}
                         <button type="button" data-q="MS1 + KG Var mantıklı mı?">MS1 + KG Var</button>
                         <button type="button" data-q="2.5 Üst mantıklı mı?">2.5 Üst</button>
                         <button type="button" data-q="2.5 Alt mantıklı mı?">2.5 Alt</button>
                         <button type="button" data-q="1X ve 2.5 Alt mantıklı mı?">1X + 2.5 Alt</button>
+                        {% endif %}
                         <button type="button" data-q="Bu maça ne oynanır?">Bu maça ne oynanır?</button>
                     </div>
                 </section>
@@ -200,7 +238,7 @@
                             <h2 id="h2h-title">İki takımın karşılaşmaları</h2>
                             <p>
                                 {% if prediction.h2h_matches %}
-                                    Son {{ prediction.h2h_matches|length }} karşılaşma; modelde ev sahibi ekibin {{ prediction.h2h_home_form.wins }} galibiyet, {{ prediction.h2h_home_form.draws }} beraberlik, {{ prediction.h2h_home_form.losses }} mağlubiyet kaydı var.
+                                    Son {{ prediction.h2h_matches|length }} karşılaşma.
                                 {% else %}
                                     Bu iki takım için erişilebilir eski karşılaşma bulunamadı; analiz form ve saha verileriyle yapıldı.
                                 {% endif %}
@@ -223,7 +261,7 @@
                     <div class="card-head">
                         <div>
                             <h2 id="alternatives-title">Modelin hesapladığı diğer seçenekler</h2>
-                            <p>Yalnızca maç sonucu, çifte şans, gol alt/üstü ve karşılıklı gol gibi form verileriyle hesaplanabilen pazarlar gösterilir.</p>
+                        <p>{{ 'Maç sonucu olasılıkları gösterilir.' if sport == 'basketball' else 'Form verileriyle hesaplanabilen seçenekler gösterilir.' }}</p>
                         </div>
                     </div>
                     <div class="alternatives">
@@ -237,14 +275,14 @@
                                         <td>{{ option.market }}</td>
                                         <td>{{ option.option }}</td>
                                         <td>{{ option.odd }}{{ ' (adil)' if prediction.odds_estimated }}</td>
-                                        <td><strong>%{{ option.probability }}</strong></td>
-                                        <td>{{ '—' if prediction.odds_estimated else '%' ~ option.edge }}</td>
+                                        <td><strong>%{{ option.probability|round|int }}</strong></td>
+                                        <td>{{ '—' if prediction.odds_estimated or option.edge is none else '%' ~ (option.edge|round|int) }}</td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
-                    <p class="note">Olasılıklar son maçların gol dağılımını kullanan basit Poisson model tahminidir; gerçek sonuç garantisi değildir. Öneri, yalnızca modelin hesaplayabildiği açık oranlı seçenekler arasındadır. Bahis kayıp riski taşır; bütçenizi aşmayın.</p>
+                    <p class="note">{{ 'Basketbol tahminleri son maçların sayı ortalaması ve değişkenliğiyle oluşturulan yaklaşık dağılıma dayanır.' if sport == 'basketball' else 'Futbol tahminleri son maçların gol dağılımını kullanan Poisson modeline dayanır.' }} Yüzdeler model tahminidir, sonuç garantisi değildir.</p>
                 </section>
             {% endif %}
 
@@ -292,7 +330,7 @@
             fetch('/iddaa-bot/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ match_id: matchId, message: question })
+                body: JSON.stringify({ match_id: matchId, sport: box.dataset.sport, message: question })
             }).then(function (response) {
                 return response.json().then(function (data) { return { ok: response.ok, data: data }; });
             }).then(function (result) {
