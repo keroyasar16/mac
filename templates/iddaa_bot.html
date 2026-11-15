@@ -45,6 +45,21 @@
         td { padding: 11px 18px; border-top: 1px solid var(--line); white-space: nowrap; }
         .note { margin: 0; padding: 14px 18px 18px; color: var(--faint); font-size: 12.5px; }
 
+
+        .chat-log { display: grid; gap: 10px; padding: 16px 18px; max-height: 460px; overflow-y: auto; }
+        .chat-msg { max-width: 88%; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .chat-msg.user { justify-self: end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+        .chat-msg.bot { justify-self: start; background: var(--card-2); border-bottom-left-radius: 4px; }
+        .chat-msg.bot.error { color: var(--loss); }
+        .chat-msg.pending { color: var(--muted); }
+        .chat-msg .verdict { display: block; margin-top: 6px; font-weight: 700; }
+        .chat-form { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 0 18px 12px; }
+        .chat-form input { width: 100%; padding: 11px 14px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--line); outline: none; }
+        .chat-form input:focus { border-color: var(--accent); }
+        .chat-suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 18px; }
+        .chat-suggestions button { background: var(--card-3); border: 0; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; color: var(--muted); }
+        .chat-suggestions button:hover { color: var(--text); background: var(--accent-soft); }
+
         @media (max-width: 620px) {
             .match-form { grid-template-columns: 1fr; }
             .recommendation-pick strong { font-size: 23px; }
@@ -137,6 +152,29 @@
                     </div>
                 </section>
 
+                <section class="card" aria-labelledby="chat-title" id="bet-chat" data-match-id="{{ selected_match_id }}">
+                    <div class="card-head">
+                        <div>
+                            <h2 id="chat-title">Bahis sohbeti</h2>
+                            <p>Bir bahis veya kombo yaz; bot modelin hesapladığı olasılık ve iddaa oranıyla yorumlasın.</p>
+                        </div>
+                    </div>
+                    <div class="chat-log" id="chat-log" aria-live="polite">
+                        <div class="chat-msg bot">Merhaba! {{ prediction.home_team }} – {{ prediction.away_team }} için aklındaki bahsi yaz. Örneğin: “MS1 + KG Var mantıklı mı?”</div>
+                    </div>
+                    <form class="chat-form" id="chat-form" autocomplete="off">
+                        <input type="text" id="chat-input" maxlength="300" placeholder="Örn: ms1 - karşılıklı gol kombo bahisi mantıklı mı?" aria-label="Bahis sorusu" required>
+                        <button class="btn accent" type="submit" id="chat-send">Sor</button>
+                    </form>
+                    <div class="chat-suggestions">
+                        <button type="button" data-q="MS1 + KG Var mantıklı mı?">MS1 + KG Var</button>
+                        <button type="button" data-q="2.5 Üst mantıklı mı?">2.5 Üst</button>
+                        <button type="button" data-q="2.5 Alt mantıklı mı?">2.5 Alt</button>
+                        <button type="button" data-q="1X ve 2.5 Alt mantıklı mı?">1X + 2.5 Alt</button>
+                        <button type="button" data-q="Bu maça ne oynanır?">Bu maça ne oynanır?</button>
+                    </div>
+                </section>
+
                 <section class="card" aria-labelledby="h2h-title">
                     <div class="card-head">
                         <div>
@@ -197,5 +235,69 @@
             </footer>
         </div>
     </main>
+    {% if prediction %}
+    <script>
+    (function () {
+        var box = document.getElementById('bet-chat');
+        if (!box) return;
+        var matchId = box.getAttribute('data-match-id');
+        var log = document.getElementById('chat-log');
+        var form = document.getElementById('chat-form');
+        var input = document.getElementById('chat-input');
+        var send = document.getElementById('chat-send');
+
+        function addMessage(text, cls) {
+            var el = document.createElement('div');
+            el.className = 'chat-msg ' + cls;
+            var lines = String(text).split('\n');
+            lines.forEach(function (line, i) {
+                var node;
+                if (line.indexOf('Yorum:') === 0 || line.indexOf('Model bu bahse') === 0) {
+                    node = document.createElement('span');
+                    node.className = 'verdict';
+                    node.textContent = line;
+                } else {
+                    node = document.createTextNode(line + (i < lines.length - 1 ? '\n' : ''));
+                }
+                el.appendChild(node);
+            });
+            log.appendChild(el);
+            log.scrollTop = log.scrollHeight;
+            return el;
+        }
+
+        function ask(question) {
+            addMessage(question, 'user');
+            var pending = addMessage('Hesaplıyorum…', 'bot pending');
+            send.disabled = true;
+            fetch('/iddaa-bot/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ match_id: matchId, message: question })
+            }).then(function (response) {
+                return response.json().then(function (data) { return { ok: response.ok, data: data }; });
+            }).then(function (result) {
+                pending.remove();
+                if (result.ok) addMessage(result.data.reply, 'bot');
+                else addMessage(result.data.error || 'Bir hata oluştu.', 'bot error');
+            }).catch(function () {
+                pending.remove();
+                addMessage('Sunucuya ulaşılamadı. Lütfen tekrar deneyin.', 'bot error');
+            }).then(function () { send.disabled = false; input.focus(); });
+        }
+
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            var question = input.value.trim();
+            if (!question) return;
+            input.value = '';
+            ask(question);
+        });
+        box.querySelectorAll('.chat-suggestions button').forEach(function (button) {
+            button.addEventListener('click', function () { ask(button.getAttribute('data-q')); });
+        });
+    })();
+    </script>
+    {% endif %}
 </body>
 </html>

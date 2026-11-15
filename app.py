@@ -1621,6 +1621,7 @@ def recommend_iddaa_bet(
         "h2h_matches": h2h_summary,
         "home_expected_goals": round(home_expected_goals, 2),
         "away_expected_goals": round(away_expected_goals, 2),
+        "full_time_scores": full_time_scores,
         "recommended": recommended,
         "recommendation_type": recommendation_type,
         "alternatives": alternatives,
@@ -1681,6 +1682,295 @@ def analyze_mackolik_fixture(match):
     return prediction, markets
 
 
+# ---------------------------------------------------------------------------
+# İddaa botu sohbeti: kullanıcının bahis sorusunu modelin skor dağılımıyla yorumlar
+# ---------------------------------------------------------------------------
+_ANALYSIS_CACHE = {}
+ANALYSIS_CACHE_SECONDS = 900
+
+
+def cache_analysis(match_id, match, prediction, markets):
+    now = time.time()
+    for key in [k for k, v in _ANALYSIS_CACHE.items() if now - v["time"] > ANALYSIS_CACHE_SECONDS]:
+        _ANALYSIS_CACHE.pop(key, None)
+    _ANALYSIS_CACHE[match_id] = {
+        "time": now,
+        "match": match,
+        "prediction": prediction,
+        "markets": markets,
+    }
+
+
+def get_cached_analysis(match_id):
+    entry = _ANALYSIS_CACHE.get(match_id)
+    if entry and time.time() - entry["time"] <= ANALYSIS_CACHE_SECONDS:
+        return entry
+    daily_matches, iddaa_markets, odds_error = fetch_daily_matches_and_markets()
+    if odds_error is not None:
+        raise odds_error
+    match = next((m for m in daily_matches if m["match_id"] == match_id), None)
+    if match is None:
+        raise ValueError("Maç bulunamadı. Lütfen maçı yeniden seçip analiz oluşturun.")
+    prediction, markets = analyze_mackolik_fixture(match)
+    cache_analysis(match_id, match, prediction, markets)
+    return _ANALYSIS_CACHE[match_id]
+
+
+def _format_percent(value):
+    text = f"{abs(value):.1f}".replace(".", ",")
+    return f"-%{text}" if value < 0 else f"%{text}"
+
+
+def _format_odd(value):
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _team_words(team_name):
+    return [word for word in re.split(r"[^a-z0-9]+", normalized_market_text(team_name)) if len(word) >= 4]
+
+
+def parse_bet_legs(text, home_team, away_team):
+    """Mesajdaki bahis bacaklarını (MS, ÇŞ, KG, Alt/Üst) bulur. Her bacak: key, label, test(h, a)."""
+    t = normalized_market_text(text)
+    t = t.replace("ı", "i")
+    legs = {}
+
+    def add(key, label, test):
+        legs.setdefault(key, {"key": key, "label": label, "test": test})
+
+    # Maç sonucu
+    result_labels = {"1": "MS1", "0": "MS0", "2": "MS2"}
+    result_match = re.search(r"\b(?:ms|mac sonucu)\s*[-:]?\s*([012])\b", t)
+    outcome = result_match.group(1) if result_match else None
+    if outcome is None:
+        if re.search(r"\b(ev sahibi|ev sahibinin)\b.*\b(kazan|galip|yener)", t):
+            outcome = "1"
+        elif re.search(r"\bdeplasman\w*\b.*\b(kazan|galip|yener)", t):
+            outcome = "2"
+        elif re.search(r"\bberabere|\bberaberlik", t):
+            outcome = "0"
+        else:
+            home_named = any(word in t for word in _team_words(home_team))
+            away_named = any(word in t for word in _team_words(away_team))
+            if re.search(r"\b(kazan|galip|yener)", t) and home_named != away_named:
+                outcome = "1" if home_named else "2"
+    if outcome:
+        add("ms", result_labels[outcome], lambda h, a, o=outcome: score_outcome(h, a) == o)
+
+    # Çifte şans
+    double_match = re.search(r"\b(1x|x2|12)\b", t)
+    if double_match and (double_match.group(1) != "12" or re.search(r"\b(cs|cifte)", t)):
+        code = double_match.group(1)
+        allowed = {"1x": {"1", "0"}, "x2": {"0", "2"}, "12": {"1", "2"}}[code]
+        add("cs", f"Çifte Şans {code.upper()}", lambda h, a, al=allowed: score_outcome(h, a) in al)
+
+    # Karşılıklı gol
+    if re.search(r"\bkg\b|karsilikli gol", t):
+        wants_no = bool(re.search(r"\b(yok|hayir)\b", t))
+        if wants_no:
+            add("kg", "KG Yok", lambda h, a: not (h > 0 and a > 0))
+        else:
+            add("kg", "KG Var", lambda h, a: h > 0 and a > 0)
+
+    # Alt / Üst
+    ou_match = re.search(r"(\d(?:[.,]\d)?)\s*(alt|ust)\b", t) or re.search(r"\b(alt|ust)\s*(\d(?:[.,]\d)?)", t)
+    if ou_match:
+        groups = ou_match.groups()
+        number, side = (groups[0], groups[1]) if groups[0][0].isdigit() else (groups[1], groups[0])
+        threshold = float(number.replace(",", "."))
+        label_number = f"{threshold:g}"
+        if side == "alt":
+            add("ou", f"{label_number} Alt", lambda h, a, th=threshold: h + a < th)
+        else:
+            add("ou", f"{label_number} Üst", lambda h, a, th=threshold: h + a > th)
+
+    return list(legs.values())
+
+
+def listed_odd_for(markets, scores, joint_probability):
+    for market in markets or []:
+        market_text = normalized_market_text(market["name"])
+        if "yari" in market_text or "korner" in market_text or "handikap" in market_text:
+            continue
+        for option in market.get("options", []):
+            probability = market_option_probability(market["name"], option["name"], scores, scores, scores)
+            if probability is None or abs(probability - joint_probability) > 1e-9:
+                continue
+            try:
+                odd = float(str(option["odd"]).replace(",", "."))
+            except (TypeError, ValueError):
+                continue
+            if odd > 1:
+                return {"market": market["name"], "option": option["name"], "odd": odd}
+    return None
+
+
+def build_chat_reply(prediction, markets, message):
+    home = prediction["home_team"]
+    away = prediction["away_team"]
+    scores = prediction["full_time_scores"]
+    home_xg = prediction["home_expected_goals"]
+    away_xg = prediction["away_expected_goals"]
+    legs = parse_bet_legs(message, home, away)
+    normalized = normalized_market_text(message)
+
+    if not legs:
+        if re.search(r"oner|tavsiye|en iyi|ne oyna|hangi|mantikli secenek|banko", normalized):
+            pick = prediction["recommended"]
+            return {
+                "reply": (
+                    f"{home} – {away} için modelin en dengeli seçimi: {pick['market']} → {pick['option']} "
+                    f"(oran {pick['odd']}, model olasılığı {_format_percent(pick['probability'])}, "
+                    f"modelin beklenen getirisi {_format_percent(pick['edge'])}).\n"
+                    f"Beklenen gol {home_xg} – {away_xg}. Kendi kombinasyonunu da sorabilirsin; "
+                    "ör. “MS1 + KG Var mantıklı mı?”"
+                ),
+                "bet": None,
+            }
+        return {
+            "reply": (
+                "Bahsi anlayamadım. Şu tür yazabilirsin: “MS1 + KG Var mantıklı mı?”, “2.5 Üst oynanır mı?”, "
+                "“1X ve 2.5 Alt”, “MS2 kombo” ya da “Bu maça ne oynanır?”"
+            ),
+            "bet": None,
+        }
+
+    def joint_for(selected):
+        return sum(
+            probability
+            for (h, a), probability in scores.items()
+            if all(leg["test"](h, a) for leg in selected)
+        )
+
+    joint = joint_for(legs)
+    leg_probs = [(leg, joint_for([leg])) for leg in legs]
+    label = " + ".join(leg["label"] for leg in legs)
+    p = joint * 100
+    fair_odd = 1 / joint if joint > 0 else None
+
+    listed = listed_odd_for(markets, scores, joint) if joint > 0 else None
+    edge = (joint * listed["odd"] - 1) * 100 if listed else None
+
+    lines = [f"{home} – {away} · {label}"]
+    lines.append(
+        f"Model olasılığı {_format_percent(p)}"
+        + (f" (adil oran ≈ {_format_odd(fair_odd)})." if fair_odd else ".")
+    )
+    if len(legs) > 1:
+        parts = " · ".join(f"{leg['label']} {_format_percent(prob * 100)}" for leg, prob in leg_probs)
+        lines.append(f"Bacaklar tek tek: {parts}.")
+        independent = 1.0
+        for _, prob in leg_probs:
+            independent *= prob
+        if independent > 0 and joint > independent * 1.05:
+            lines.append("Bacaklar birbirini destekliyor; birlikte gerçekleşme ihtimali bağımsız hesaba göre daha yüksek.")
+        elif independent > 0 and joint < independent * 0.95:
+            lines.append(
+                "Bacaklar birbirini zayıflatıyor; birlikte gerçekleşme ihtimali bağımsız hesaba göre "
+                f"({_format_percent(independent * 100)}) daha düşük."
+            )
+        else:
+            lines.append("Bacaklar birbirinden büyük ölçüde bağımsız; kombo olasılığı tek tek olasılıkların çarpımına yakın.")
+
+    # Bacaklara özel gerekçeler
+    home_scores = 1 - sum(pr for (h, a), pr in scores.items() if h == 0)
+    away_scores = 1 - sum(pr for (h, a), pr in scores.items() if a == 0)
+    keys = {leg["key"] for leg in legs}
+    if "kg" in keys:
+        kg_label = next(leg["label"] for leg in legs if leg["key"] == "kg")
+        if kg_label == "KG Var":
+            lines.append(
+                f"KG Var için iki takımın da gol bulması gerekir: {home} gol atma {_format_percent(home_scores * 100)}, "
+                f"{away} gol atma {_format_percent(away_scores * 100)} (beklenen gol {home_xg} – {away_xg})."
+            )
+        else:
+            lines.append(
+                f"KG Yok için en az bir takımın sıfır çekmesi gerekir: {home} gol atamama {_format_percent((1 - home_scores) * 100)}, "
+                f"{away} gol atamama {_format_percent((1 - away_scores) * 100)}."
+            )
+    if "ms" in keys and "kg" in keys:
+        ms_label = next(leg["label"] for leg in legs if leg["key"] == "ms")
+        if ms_label == "MS1":
+            lines.append(f"MS1 + KG Var: ev sahibi ({home}) kazanacak ve deplasman ({away}) da en az bir gol bulacak; skor 2-1, 3-1, 3-2 gibi olmalı.")
+        elif ms_label == "MS2":
+            lines.append(f"MS2 + KG Var: deplasman ({away}) kazanacak ve ev sahibi ({home}) da en az bir gol bulacak; skor 1-2, 1-3, 2-3 gibi olmalı.")
+    if "ou" in keys and "kg" in keys:
+        lines.append("Alt/Üst ile KG aynı yönde mi diye bak: Üst + KG Var birbirini destekler, Alt + KG Var ise dar bir skor aralığına (1-1, 2-1…) sıkışır.")
+
+    # Oran ve değer
+    if listed:
+        lines.append(
+            f"iddaa.com’da karşılığı: {listed['market']} → {listed['option']}, oran {_format_odd(listed['odd'])} "
+            f"(oranın ima ettiği olasılık {_format_percent(100 / listed['odd'])}). "
+            f"Modelin beklenen getirisi {_format_percent(edge)}."
+        )
+    else:
+        lines.append("Bu bahsin iddaa.com’da birebir açık bir karşılığı bulunamadı; oran karşılaştırması yapılamadı.")
+
+    # Karar
+    if joint <= 0:
+        verdict = "Model bu bahse neredeyse hiç ihtimal vermiyor; mantıklı değil."
+    elif edge is not None:
+        if edge >= 5 and p >= 30:
+            verdict = "Yorum: Mantıklı görünüyor — oran, modelin hesapladığı olasılığa göre değerli."
+        elif edge >= 0:
+            verdict = "Yorum: Sınırda — oran adil seviyede; belirgin bir avantaj yok."
+        elif edge >= -8:
+            verdict = "Yorum: Pek değerli değil — oran modelin olasılığına göre biraz düşük."
+        else:
+            verdict = "Yorum: Mantıklı değil — oran, modelin olasılığına göre belirgin şekilde düşük."
+        if p < 20:
+            verdict += " Ayrıca olasılık düşük olduğu için riski yüksek."
+    else:
+        if p >= 50:
+            verdict = "Yorum: Olasılığı yüksek, ancak oran karşılaştırması yapılamadı."
+        elif p >= 30:
+            verdict = "Yorum: Orta olasılıklı; oran görmeden değer kararı veremem."
+        else:
+            verdict = "Yorum: Düşük olasılıklı ve riskli."
+    lines.append(verdict)
+
+    pick = prediction["recommended"]
+    same_as_pick = (
+        listed is not None
+        and normalized_market_text(listed["market"]) == normalized_market_text(pick["market"])
+        and normalized_market_text(listed["option"]) == normalized_market_text(pick["option"])
+    )
+    if not same_as_pick:
+        lines.append(
+            f"Karşılaştırma için modelin dengeli önerisi: {pick['market']} → {pick['option']} "
+            f"(oran {pick['odd']}, {_format_percent(pick['probability'])})."
+        )
+
+    return {
+        "reply": "\n".join(lines),
+        "bet": {
+            "label": label,
+            "probability": round(p, 1),
+            "fair_odd": round(fair_odd, 2) if fair_odd else None,
+            "odd": listed["odd"] if listed else None,
+            "edge": round(edge, 1) if edge is not None else None,
+        },
+    }
+
+
+@app.route("/iddaa-bot/chat", methods=["POST"])
+def iddaa_bot_chat():
+    payload = request.get_json(silent=True) or {}
+    match_id = str(payload.get("match_id", "")).strip()
+    message = str(payload.get("message", "")).strip()[:300]
+    if not match_id or not message:
+        return jsonify({"error": "Lütfen önce bir maç analizi oluşturun ve sorunuzu yazın."}), 400
+    try:
+        entry = get_cached_analysis(match_id)
+        return jsonify(build_chat_reply(entry["prediction"], entry["markets"], message))
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except requests.RequestException:
+        app.logger.warning("İddaa botu sohbeti için veri alınamadı.", exc_info=True)
+        return jsonify({"error": "Maç verilerine şu anda erişilemiyor. Lütfen tekrar deneyin."}), 502
+
+
 @app.route("/iddaa-bot", methods=["GET", "POST"])
 def iddaa_bot():
     matches = []
@@ -1719,6 +2009,7 @@ def iddaa_bot():
         else:
             try:
                 prediction, markets = analyze_mackolik_fixture(match)
+                cache_analysis(match["match_id"], match, prediction, markets)
             except ValueError as error:
                 page_error = str(error)
             except requests.RequestException as error:
