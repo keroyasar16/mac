@@ -1,0 +1,53 @@
+/* Shared touch, safe-area and narrow-screen support. */
+html { scroll-padding-top: 90px; }
+body { min-width: 280px; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+img { max-width: 100%; }
+button, input, select, textarea { font: inherit; }
+a, button, summary { touch-action: manipulation; }
+button, input:not([type=hidden]), select { min-height: 44px; }
+:focus-visible { outline: 3px solid #7af0b1; outline-offset: 3px; }
+.legal-links { display:flex; flex-wrap:wrap; gap:8px 20px; }
+.legal-links a { display:inline-flex; align-items:center; min-height:44px; color:#bac5ff; }
+.legal-content { max-width:900px; overflow-wrap:anywhere; }
+.legal-content h1 { font-size:clamp(24px,5vw,34px); }
+.legal-content h2 { margin-top:28px; font-size:20px; }
+.legal-draft { background:#453919; padding:14px; border-radius:10px; }
+@media(max-width:760px) {
+ .layout { grid-template-columns:minmax(0,1fr); }
+ .layout > *, .rail, .card, .search, .site-header-inner > * { min-width:0; }
+ .rail { position:static; }
+ .brand-wordmark { width:148px; height:auto; }
+ .search { flex-basis:100%; order:3; width:100%; }
+ .main-nav { width:auto; order:2; margin-left:auto; }
+ .nav-pill, .sport-link, .d-tab { min-height:44px; display:inline-flex; align-items:center; }
+ input, select, textarea { font-size:16px; }
+ .sports-inner { overflow:visible; }
+ .mega { left:14px; width:calc(100vw - 28px); max-height:65dvh; overflow-y:auto; grid-template-columns:1fr; gap:16px; }
+ .sport-item.open .mega { display:grid !important; }
+ .sport-item:hover:not(.open) .mega { display:none !important; }
+ .d-tabs { overflow-x:auto; flex-wrap:nowrap; }
+ .d-tab { flex-shrink:0; }
+ .team-sections-nav { overflow-x:auto; flex-wrap:nowrap; }
+ .team-section-link { flex-shrink:0; min-height:44px; }
+ .team-section-table { overscroll-behavior-x:contain; }
+ .iddaa-market-list, .analysis-grid { grid-template-columns:minmax(0,1fr); }
+ .hero-stats { flex-wrap:wrap; }
+ .hero-stats .stat { min-width:0; flex:1; }
+}
+@media(max-width:380px) {
+ .site-header-inner { gap:6px; }
+ .brand-wordmark { width:124px; }
+ .nav-pill { padding:8px; font-size:12px; }
+ .page { padding:10px; }
+ .row-main { gap:6px; padding:10px 8px; }
+ .next-body { gap:6px; padding:12px; }
+ .next-team { font-size:13px; flex-wrap:wrap; }
+ .fx-main { grid-template-columns:64px minmax(0,1fr) auto; gap:6px; }
+ .fx-row { padding:10px; }
+}
+@media(prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
+
+@media(max-width:760px) {
+ #detail-panel { padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); overscroll-behavior:contain; }
+ .d-head { position:sticky; top:0; z-index:2; background:var(--card); }
+}

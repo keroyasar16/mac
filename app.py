@@ -19,6 +19,7 @@ import requests
 from bs4 import BeautifulSoup
 from flask import Flask, jsonify, redirect, render_template, request
 from werkzeug.serving import make_server
+from legal import register_legal
 from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
@@ -30,6 +31,9 @@ from team_sections import parse_squad, parse_transfers, parse_standings
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 app = Flask(__name__, template_folder=str(RESOURCE_DIR / "templates"),
             static_folder=str(RESOURCE_DIR / "static"))
+
+
+register_legal(app)
 
 
 @app.after_request

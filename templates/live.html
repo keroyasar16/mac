@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#0a0a0a">
     <title>Bugünün Tüm Maçları | Goal Check</title>
     {% include '_theme.html' %}
@@ -245,6 +245,7 @@
         .lu-bench .lu-photo { flex-shrink:0; width:24px; height:24px; }
         .lu-bench .lu-rating { margin:0; } .lu-bench-title { margin:12px 12px 0; color:var(--muted); font-size:12px; }
     </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
 </head>
 <body data-sport="{{ sport }}">
     {% set active_page = 'matches' %}
@@ -1086,5 +1087,6 @@
             }
         })();
     </script>
+{% include '_footer.html' %}
 </body>
 </html>

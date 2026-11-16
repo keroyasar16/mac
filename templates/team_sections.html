@@ -1,6 +1,7 @@
-<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{{ team_name }} | goalcheck</title>{% include '_theme.html' %}
 <style>.team-section-wrap{max-width:1050px;margin:auto}.team-section-title{padding:22px;margin:0}.team-section-table{overflow:auto;padding:0 16px 16px}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:left}th{font-size:12px;color:var(--muted)}.player-photo{width:35px;height:35px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:10px;background:var(--card-2)}tr.highlight{background:var(--accent-soft);font-weight:700}.transfer-title{padding:18px 28px 0}.section-empty{padding:24px;color:var(--muted)}</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
 </head><body>{% set active_page='matches' %}{% include '_header.html' %}
 <main class="page"><section class="card team-section-wrap"><h1 class="team-section-title">{{ team_name }}</h1>{% include '_team_tabs.html' %}
 {% if section_error %}<p class="section-empty">Bilgiler şu anda yüklenemedi.</p>
@@ -25,4 +26,5 @@ async function refreshTeamSection(){
 }
 setInterval(refreshTeamSection,60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTeamSection();});
-</script></body></html>
+</script>{% include '_footer.html' %}
+</body></html>

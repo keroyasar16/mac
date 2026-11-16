@@ -1,0 +1,45 @@
+plugins { id 'com.android.application' }
+def appUrl = providers.gradleProperty('GOALCHECK_URL').getOrElse('https://goalcheck.org/')
+def uri = new URI(appUrl)
+if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.port != -1 || uri.query || uri.fragment || uri.path != '/') {
+    throw new GradleException('GOALCHECK_URL must be an HTTPS origin with trailing slash, e.g. https://your-domain.com/')
+}
+android {
+    namespace 'com.baynora.goalcheck'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.baynora.goalcheck'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'String', 'BASE_URL', '"' + appUrl + '"'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    def keyPath = System.getenv('GOALCHECK_KEYSTORE')
+    if (keyPath) {
+        signingConfigs {
+            release {
+                storeFile file(keyPath)
+                storePassword System.getenv('GOALCHECK_STORE_PASSWORD')
+                keyAlias System.getenv('GOALCHECK_KEY_ALIAS')
+                keyPassword System.getenv('GOALCHECK_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (keyPath) signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name.toLowerCase().contains('release') }) {
+        if (uri.host == 'example.invalid') throw new GradleException('Set the real GOALCHECK_URL before release')
+        ['GOALCHECK_KEYSTORE','GOALCHECK_STORE_PASSWORD','GOALCHECK_KEY_ALIAS','GOALCHECK_KEY_PASSWORD'].each {
+            if (!System.getenv(it)) throw new GradleException('Missing release signing variable: ' + it)
+        }
+    }
+}
