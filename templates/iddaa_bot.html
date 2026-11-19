@@ -149,6 +149,9 @@
                             <strong>%{{ prediction.recommended.probability|round|int }}</strong>
                             <span>model olasılığı</span>
                         </div>
+                        {% if sport == 'basketball' %}
+                            <p class="note">{{ prediction.recommended.reason }}{% if prediction.recommended.source == 'model' %} İddaa oranı yok{% if prediction.recommended.line is not none %}. Çizgi modele ait{% endif %}.{% endif %}</p>
+                        {% endif %}
                         <div class="recommendation-meta">
                             {% if prediction.odds_estimated %}
                                 <span>iddaa.com bu maç için oran vermiyor; oran, modelin adil oranıdır</span>
@@ -217,19 +220,24 @@
                         <div class="chat-msg bot">{{ prediction.home_team }} - {{ prediction.away_team }} için skor tahminini, kadroyu veya sakatlık durumunu sorabilirsin.</div>
                     </div>
                     <form class="chat-form" id="chat-form" autocomplete="off">
-                        <input type="text" id="chat-input" maxlength="300" placeholder="Örn: ms1 - karşılıklı gol kombo bahisi mantıklı mı?" aria-label="Bahis sorusu" required>
+                        <input type="text" id="chat-input" maxlength="300" placeholder="{{ 'Örn: 165,5 üst mantıklı mı?' if sport == 'basketball' else 'Örn: MS1 + KG Var mantıklı mı?' }}" aria-label="Bahis sorusu" required>
                         <button class="btn accent" type="submit" id="chat-send">Sor</button>
                     </form>
                     <div class="chat-suggestions">
                         <button type="button" data-q="Skor tahminleri">Skor tahminleri</button>
                         <button type="button" data-q="Kadro ve sakatlar">Kadro ve sakatlar</button>
-                        {% if sport == 'football' %}
+                        {% if sport == 'basketball' %}
+                            <button type="button" data-q="Mantıklı seçenekler neler?">Öne çıkan seçenekler</button>
+                            <button type="button" data-q="Maç toplam sayı alt üst">Alt/üst</button>
+                            <button type="button" data-q="Ev sahibi takım toplam sayı">Takım toplamı</button>
+                            <button type="button" data-q="Handikap seçenekleri">Handikap</button>
+                        {% else %}
                         <button type="button" data-q="MS1 + KG Var mantıklı mı?">MS1 + KG Var</button>
                         <button type="button" data-q="2.5 Üst mantıklı mı?">2.5 Üst</button>
                         <button type="button" data-q="2.5 Alt mantıklı mı?">2.5 Alt</button>
                         <button type="button" data-q="1X ve 2.5 Alt mantıklı mı?">1X + 2.5 Alt</button>
-                        {% endif %}
                         <button type="button" data-q="Bu maça ne oynanır?">Bu maça ne oynanır?</button>
+                        {% endif %}
                     </div>
                 </section>
 
@@ -262,7 +270,7 @@
                     <div class="card-head">
                         <div>
                             <h2 id="alternatives-title">Modelin hesapladığı diğer seçenekler</h2>
-                        <p>{{ 'Maç sonucu olasılıkları gösterilir.' if sport == 'basketball' else 'Form verileriyle hesaplanabilen seçenekler gösterilir.' }}</p>
+                        <p>{{ 'Maç sonucu, maç ve takım toplam sayıları ile handikap seçenekleri gösterilir.' if sport == 'basketball' else 'Form verileriyle hesaplanabilen seçenekler gösterilir.' }}</p>
                         </div>
                     </div>
                     <div class="alternatives">
@@ -273,10 +281,16 @@
                             <tbody>
                                 {% for option in prediction.alternatives %}
                                     <tr>
-                                        <td>{{ option.market }}</td>
-                                        <td>{{ option.option }}</td>
+                                        <td>{{ option.market }}
+                                            {% if sport == 'basketball' %}<div class="note">{{ option.reason }}</div>{% endif %}
+                                        </td>
+                                        <td>{{ option.option }}
+                                            {% if sport == 'basketball' and option.source == 'model' and option.line is not none %}<div class="note">Model çizgisi</div>{% endif %}
+                                        </td>
                                         <td>{{ option.odd }}{{ ' (adil)' if prediction.odds_estimated }}</td>
-                                        <td><strong>%{{ option.probability|round|int }}</strong></td>
+                                        <td><strong>%{{ option.probability|round|int }}</strong>
+                                            {% if sport == 'basketball' and option.push_probability %}<div class="note">İade %{{ option.push_probability }}</div>{% endif %}
+                                        </td>
                                         <td>{{ '—' if prediction.odds_estimated or option.edge is none else '%' ~ (option.edge|round|int) }}</td>
                                     </tr>
                                 {% endfor %}

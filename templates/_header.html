@@ -1,3 +1,4 @@
+<style>.mega-logo .mega-initial{display:grid;place-items:center;font-size:8px;font-weight:700;color:inherit}</style>
 <header class="site-header">
     <div class="site-header-inner">
         <a class="brand" href="/" aria-label="Goal Check ana sayfa">
@@ -5,7 +6,7 @@
         </a>
         <nav class="main-nav" aria-label="Sayfalar">
             <a class="nav-pill {{ 'active' if active_page == 'matches' else '' }}" href="/">Maçlar</a>
-            <a class="nav-pill {{ 'active' if active_page == 'bot' else '' }}" href="/iddaa-bot">İddaa Botu</a>
+            <a class="nav-pill {{ 'active' if active_page == 'bot' else '' }}" href="{{ url_for('iddaa_bot', sport=current_sport or 'football') }}">İddaa Botu</a>
         </nav>
         <form class="search" method="get" action="/takim" role="search">
             <input type="hidden" name="sport" value="{{ current_sport or 'football' }}">
@@ -30,7 +31,7 @@
                             <h4>En popüler müsabakalar</h4>
                             {% for league in item.leagues %}
                                 <a class="mega-item" href="{{ league.url }}" role="menuitem">
-                                    <span class="mega-logo">{% if league.logo %}<img class="team-logo" src="{{ league.logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}</span>{{ league.label }}
+                                    <span class="mega-logo" data-initial="{{ league.label[:2]|upper }}">{% if league.logo %}<img class="team-logo" src="{{ league.logo }}" data-fallback-src="{{ league.fallback_logo or '' }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}</span>{{ league.label }}
                                 </a>
                             {% endfor %}
                         </div>
@@ -38,7 +39,7 @@
                             <h4>Öne çıkan takımlar</h4>
                             {% for team in item.teams %}
                                 <a class="mega-item" href="{{ team.url }}" role="menuitem">
-                                    <span class="mega-logo">{% if team.logo %}<img class="team-logo" src="{{ team.logo }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}</span>{{ team.label }}
+                                    <span class="mega-logo" data-initial="{{ team.label[:2]|upper }}">{% if team.logo %}<img class="team-logo" src="{{ team.logo }}" data-fallback-src="{{ team.fallback_logo or '' }}" alt="" loading="lazy">{% else %}<span class="logo-fallback"></span>{% endif %}</span>{{ team.label }}
                                 </a>
                             {% endfor %}
                         </div>
@@ -59,8 +60,18 @@
     document.addEventListener("error", (event) => {
         const img = event.target;
         if (img && img.tagName === "IMG" && img.classList.contains("team-logo")) {
+            if (img.dataset.fallbackSrc && img.dataset.fallbackSrc !== img.src) {
+                img.src = img.dataset.fallbackSrc;
+                delete img.dataset.fallbackSrc;
+                return;
+            }
             const fallback = document.createElement("span");
             fallback.className = "logo-fallback";
+            const initial = img.parentElement.dataset.initial;
+            if (initial) {
+                fallback.classList.add("mega-initial");
+                fallback.textContent = initial;
+            }
             img.replaceWith(fallback);
         }
     }, true);

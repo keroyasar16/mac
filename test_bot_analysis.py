@@ -19,7 +19,29 @@ class BotTests(unittest.TestCase):
         self.assertEqual(len(p['score_predictions']), 5)
         self.assertTrue(all(type(s['home']) is int and type(s['away']) is int for s in p['score_predictions']))
         self.assertTrue(all('.' not in s['probability'] for s in p['score_predictions']))
-        self.assertEqual(sum(r['probability'] for r in p['alternatives']), 100)
+        for family in ('winner', 'total', 'home', 'away', 'spread'):
+            picks = [r for r in p['alternatives'] if r['family'] == family]
+            self.assertEqual(len(picks), 2)
+            self.assertAlmostEqual(sum(r['probability'] for r in picks), 100, places=1)
+
+    def test_basketball_listed_total_and_handicap(self):
+        from basketball_markets import basketball_reply, evaluate
+        match = {'home': 'Home', 'away': 'Away'}
+        markets = [
+            {'name': 'Maç Alt/Üst', 'line': '160,5',
+             'options': [{'name': 'Alt', 'odd': '1,90'}, {'name': 'Üst', 'odd': '1,85'}]},
+            {'name': 'Handikaplı Maç Sonucu', 'line': '-4,5',
+             'options': [{'name': '1', 'odd': '1,80'}, {'name': '2', 'odd': '1,90'}]},
+            {'name': 'İlk Yarı Alt/Üst', 'line': 80,
+             'options': [{'name': 'Alt', 'odd': '1,90'}, {'name': 'Üst', 'odd': '1,90'}]},
+        ]
+        p = basketball_prediction(match, sample_history(), markets)
+        listed = [pick for pick in p['alternatives'] if pick['source'] == 'iddaa']
+        self.assertEqual({pick['line'] for pick in listed}, {160.5, -4.5, 4.5})
+        self.assertIn('İddaa 1,85', basketball_reply(p, '160,5 üst'))
+        self.assertIn('model çizgisi', basketball_reply(p, '165,5 üst'))
+        exact = evaluate({(84, 76): .4, (85, 76): .6}, match, 'total', 'over', 160, 2)
+        self.assertEqual((exact['probability'], exact['push_probability'], exact['edge']), (60, 40, 60))
 
     def test_small_probabilities_do_not_round_to_zero(self):
         self.assertEqual(percent(.001), '%1’den az')
@@ -52,6 +74,8 @@ class BotTests(unittest.TestCase):
             self.assertIn('Skor tahmini', text)
             self.assertIn('Kadro ve maç öncesi durum', text)
             self.assertIn('name="sport" value="basketball"', text)
+            self.assertIn('data-q="Maç toplam sayı alt üst"', text)
+            self.assertIn('Model çizgisi', text)
             analyze.assert_called_once()
 
 

@@ -3,6 +3,7 @@ import math
 import re
 from statistics import mean, pstdev
 from bs4 import BeautifulSoup
+from basketball_markets import basketball_options, pick_reason
 from mackolik_lineups import parse_lineups
 
 
@@ -19,7 +20,7 @@ def top_scores(scores, count=5):
             for (h, a), p in sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:count]]
 
 
-def basketball_prediction(match, history):
+def basketball_prediction(match, history, markets=()):
     def profile(side):
         team = match[side]
         rows = history[side]['results']
@@ -47,19 +48,23 @@ def basketball_prediction(match, history):
     scores = {(h, a): hp * ap for h, hp in bins(hm, hs).items() for a, ap in bins(am, aws).items() if h != a}
     total = sum(scores.values())
     scores = {score: p / total for score, p in scores.items()}
-    ph = sum(p for (h, a), p in scores.items() if h > a)
-    picks = [{'market': 'Maç sonucu (uzatma dahil)', 'option': match['home'], 'probability': round(ph * 100),
-              'odd': '—', 'implied_probability': None, 'edge': None},
-             {'market': 'Maç sonucu (uzatma dahil)', 'option': match['away'], 'probability': round((1-ph) * 100),
-              'odd': '—', 'implied_probability': None, 'edge': None}]
-    picks.sort(key=lambda row: row['probability'], reverse=True)
-    return {'sport': 'basketball', 'home_team': match['home'], 'away_team': match['away'],
-            'home_form': home, 'away_form': away, 'home_venue_form': None, 'away_venue_form': None,
-            'home_expected_goals': round(hm), 'away_expected_goals': round(am),
-            'full_time_scores': scores, 'score_predictions': top_scores(scores),
-            'recommended': picks[0], 'alternatives': picks, 'odds_estimated': False,
-            'recommendation_type': 'Model maç sonucu tahmini', 'h2h_matches': history['h2h'],
-            'analyzed_market_count': 2, 'h2h_home_form': None, 'h2h_away_form': None}
+    picks = basketball_options(scores, match, markets, hm, am)
+    recommended = next((p for p in picks if p['edge'] is not None and p['edge'] > 0), None)
+    label = 'Modelde pozitif beklenen getiri'
+    if recommended is None:
+        recommended = max(picks, key=lambda p: p['probability'])
+        label = 'En yüksek model olasılığı'
+    prediction = {'sport': 'basketball', 'home_team': match['home'], 'away_team': match['away'],
+                  'home_form': home, 'away_form': away, 'home_venue_form': None, 'away_venue_form': None,
+                  'home_expected_goals': round(hm), 'away_expected_goals': round(am),
+                  'full_time_scores': scores, 'score_predictions': top_scores(scores),
+                  'recommended': recommended, 'alternatives': picks, 'odds_estimated': False,
+                  'recommendation_type': label, 'h2h_matches': history['h2h'],
+                  'analyzed_market_count': len(picks), 'h2h_home_form': None, 'h2h_away_form': None}
+    for pick in picks:
+        pick['reason'] = pick_reason(pick, prediction)
+    return prediction
+
 
 
 def squad_context(html, match, sport):

@@ -17,13 +17,14 @@ from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import Flask, jsonify, redirect, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, url_for
 from werkzeug.serving import make_server
 from legal import register_legal
 from player_ratings import build_lineups, fetch_feed
 from mackolik_lineups import fetch_lineups as mackolik_fetch_lineups
 from match_sources import LIVE_URL as MODERN_LIVE_URL, daily_matches as modern_daily_matches, parse_statistics, parse_incidents
 from match_history import parse_form
+from basketball_markets import basketball_reply
 from bot_analysis import basketball_prediction, squad_context, top_scores
 from season_fixtures import parse_season
 from team_sections import parse_squad, parse_transfers, parse_standings
@@ -463,6 +464,7 @@ def normalize_iddaa_match_markets(events, event_ids, fixtures, market_config):
             normalized_markets.append(
                 {
                     "name": market_name,
+                    "line": threshold,
                     "options": [
                         {
                             "name": str(option.get("n") or "Seçenek"),
@@ -2457,16 +2459,15 @@ def iddaa_bot_chat():
         entry = get_cached_analysis(match_id, sport)
         p = entry['prediction']
         normalized = fold_text(message)
-        if 'skor' in normalized:
+        if 'skor' in normalized and (sport != 'basketball' or
+                                     not re.search(r'\b(alt|ust|toplam|handikap)\b', normalized)):
             return jsonify({'reply': '\n'.join(f"{s['home']} - {s['away']}: {s['probability']}" for s in p['score_predictions'])})
         if any(word in normalized for word in ('kadro', 'sakat', 'dizilis')):
             return jsonify({'reply': '\n'.join(c['name'] + ': ' + c['analysis'] +
                     (' Eksikler: ' + ', '.join(c['absences']) if c['absences'] else ' Sakatlık bilgisi paylaşılmadı.')
                     for c in p.get('squad_context', {}).values())})
         if sport == 'basketball':
-            pick = p['recommended']
-            return jsonify({'reply': f"Model maç sonucu tahmini: {pick['option']} (%{pick['probability']}).\n" +
-                            '\n'.join(f"{s['home']} - {s['away']}: {s['probability']}" for s in p['score_predictions'])})
+            return jsonify({'reply': basketball_reply(p, message)})
         return jsonify(build_chat_reply(entry["prediction"], entry["markets"], message))
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
@@ -2488,18 +2489,13 @@ def analyze_sports_fixture(match, sport, markets):
         prediction, markets = analyze_mackolik_fixture(match)
     else:
         if sport == 'basketball':
-            prediction = basketball_prediction(match, history)
-            # Only an explicitly matched moneyline market may supply displayed odds.
-            moneyline = next((m for m in markets if 'mac sonucu' in normalized_market_text(m.get('name', ''))
-                              and len(m.get('options', [])) == 2 and not any(t in normalized_market_text(m.get('name', ''))
-                              for t in ('periyot', 'yari', 'handikap'))), None)
-            if moneyline:
-                for pick in prediction['alternatives']:
-                    label = '1' if pick['option'] == match['home'] else '2'
-                    option = next((o for o in moneyline['options'] if normalized_market_text(o.get('name', ''))
-                                   in (label, normalized_market_text(pick['option']))), None)
-                    if option:
-                        pick['odd'] = option.get('odd', '—')
+            event_id = match.get('iddaa_event_id')
+            if event_id and not has_open_iddaa_option(markets):
+                try:
+                    markets = fetch_iddaa_event_markets(event_id) or markets
+                except (requests.RequestException, ValueError):
+                    pass
+            prediction = basketball_prediction(match, history, markets)
         else:
             def to_history(side):
                 result = {}
@@ -2747,13 +2743,13 @@ SPORT_MENU = {
             {"key": "ligue1", "label": "Ligue 1", "logo_id": 34, "names": ["ligue 1"], "countries": ["fransa", "france"], "exclude": ["kadin", "women", "kupa", "cup"]},
         ],
         "teams": [
-            {"label": "Türkiye", "aliases": ["turkiye", "turkey"]},
-            {"label": "Galatasaray", "aliases": ["galatasaray"]},
-            {"label": "Fenerbahçe", "aliases": ["fenerbahce"]},
-            {"label": "Beşiktaş", "aliases": ["besiktas"]},
-            {"label": "Real Madrid", "aliases": ["real-madrid"]},
-            {"label": "FC Barcelona", "aliases": ["barcelona", "fc-barcelona"]},
-            {"label": "Manchester City", "aliases": ["manchester-city", "man-city"]},
+            {"label": "Türkiye", "logo_id": 4700, "aliases": ["turkiye", "turkey"]},
+            {"label": "Galatasaray", "logo_id": 3061, "aliases": ["galatasaray"]},
+            {"label": "Fenerbahçe", "logo_id": 3052, "aliases": ["fenerbahce"]},
+            {"label": "Beşiktaş", "logo_id": 3050, "aliases": ["besiktas"]},
+            {"label": "Real Madrid", "logo_id": 2829, "aliases": ["real-madrid"]},
+            {"label": "FC Barcelona", "logo_id": 2817, "aliases": ["barcelona", "fc-barcelona"]},
+            {"label": "Manchester City", "logo_id": 17, "aliases": ["manchester-city", "man-city"]},
         ],
     },
     "basketball": {
@@ -2762,18 +2758,18 @@ SPORT_MENU = {
         "leagues": [
             {"key": "nba", "label": "NBA", "logo_id": 132, "names": ["nba"], "exclude": ["g league", "wnba", "summer"]},
             {"key": "euroleague", "label": "EuroLeague", "logo_id": 138, "names": ["euroleague", "euro league", "avrupa ligi"], "exclude": ["women", "kadin", "eurocup"]},
-            {"key": "eurocup", "label": "EuroCup", "names": ["eurocup", "euro cup"], "exclude": ["women", "kadin"]},
-            {"key": "bsl", "label": "Basketbol Süper Ligi", "names": ["basketbol super ligi", "bsl", "super lig"], "countries": ["turkiye", "turkey"], "exclude": ["women", "kadin", "kupa", "cup"]},
-            {"key": "acb", "label": "Liga ACB", "names": ["liga acb", "acb", "acb ligi"], "exclude": ["women", "kadin"]},
+            {"key": "eurocup", "label": "EuroCup", "logo_id": 141, "names": ["eurocup", "euro cup"], "exclude": ["women", "kadin"]},
+            {"key": "bsl", "label": "Basketbol Süper Ligi", "logo_id": 519, "names": ["basketbol super ligi", "basketball super league", "bsl", "super lig"], "countries": ["turkiye", "turkey", "turkish", "turkiye sigorta"], "exclude": ["women", "kadin", "kupa", "cup"]},
+            {"key": "acb", "label": "Liga ACB", "logo_id": 264, "names": ["liga acb", "acb", "liga endesa"], "exclude": ["women", "kadin"]},
         ],
         "teams": [
-            {"label": "Anadolu Efes", "aliases": ["anadolu-efes", "efes"]},
-            {"label": "Fenerbahçe Beko", "aliases": ["fenerbahce-beko", "fenerbahce"]},
-            {"label": "Galatasaray", "aliases": ["galatasaray", "galatasaray-nef"]},
-            {"label": "Beşiktaş", "aliases": ["besiktas", "besiktas-emlakjet"]},
-            {"label": "Real Madrid", "aliases": ["real-madrid"]},
-            {"label": "Los Angeles Lakers", "aliases": ["los-angeles-lakers", "la-lakers"]},
-            {"label": "Golden State Warriors", "aliases": ["golden-state-warriors"]},
+            {"label": "Anadolu Efes", "logo_id": 3515, "aliases": ["anadolu-efes", "efes"]},
+            {"label": "Fenerbahçe Beko", "logo_id": 3514, "aliases": ["fenerbahce-beko", "fenerbahce"]},
+            {"label": "Galatasaray", "logo_id": 25426, "aliases": ["galatasaray", "galatasaray-nef"]},
+            {"label": "Beşiktaş", "logo_id": 6678, "aliases": ["besiktas", "besiktas-emlakjet"]},
+            {"label": "Real Madrid", "logo_id": 3540, "aliases": ["real-madrid"]},
+            {"label": "Los Angeles Lakers", "logo_id": 3427, "aliases": ["los-angeles-lakers", "la-lakers"]},
+            {"label": "Golden State Warriors", "logo_id": 3428, "aliases": ["golden-state-warriors"]},
         ],
     },
 }
@@ -2832,14 +2828,16 @@ def build_nav_menu():
             {
                 "label": league["label"],
                 "url": f"{base}?lig={league['key']}",
-                "logo": SOFASCORE_LEAGUE_IMAGE_URL.format(league_id=league["logo_id"]) if league.get("logo_id") else "",
+                "logo": f"https://img.sofascore.com/api/v1/unique-tournament/{league['logo_id']}/image" if league.get("logo_id") else "",
+                "fallback_logo": SOFASCORE_LEAGUE_IMAGE_URL.format(league_id=league["logo_id"]) if league.get("logo_id") else "",
             }
             for league in config["leagues"]
         ]
         teams = []
         for team in config["teams"]:
-            url = f"/takim/{quote(team['label'], safe='')}" if sport == "football" else f"{base}?ara={quote(team['label'], safe='')}"
-            teams.append({"label": team["label"], "url": url, "logo": menu_team_logo(sport, team["aliases"])})
+            url = url_for("team_page", team_name=team["label"], sport=sport)
+            teams.append({"label": team["label"], "url": url, "logo": f"https://img.sofascore.com/api/v1/team/{team['logo_id']}/image",
+                          "fallback_logo": menu_team_logo(sport, team["aliases"])})
         menu[sport] = {
             "label": config["label"],
             "path": base,
@@ -2847,7 +2845,7 @@ def build_nav_menu():
             "teams": teams,
             "more": [
                 {"label": "Bugünün tüm maçları", "url": base},
-                {"label": "İddaa tahmin botu", "url": "/iddaa-bot"},
+                {"label": "İddaa tahmin botu", "url": url_for("iddaa_bot", sport=sport)},
             ],
         }
     return menu
@@ -2855,7 +2853,11 @@ def build_nav_menu():
 
 @app.context_processor
 def inject_navigation():
-    sport = "basketball" if request.path.startswith("/basketbol") else "football"
+    sport = request.values.get("sport", "football")
+    if request.path.startswith("/basketbol"):
+        sport = "basketball"
+    if sport not in SPORT_MENU:
+        sport = "football"
     maybe_warm_logo_directory()
     return {"nav_menu": build_nav_menu(), "current_sport": sport}
 
