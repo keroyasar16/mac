@@ -611,13 +611,17 @@ def _mackolik_livedata(day):
         match_time = str(item[16] or "").strip()
         minute_raw = item[6]
         minute = str(minute_raw).strip() if minute_raw is not None else ""
-        if status == 2 or minute.upper() == "IY":
+        minute_upper = minute.upper()
+        if status == 2 or minute_upper == "IY" or minute_upper == "HT":
             status_label = "Devre Arası"
         elif status in (1, 3):
             if minute.isdigit():
                 status_label = f"{minute}'"
             elif minute and minute.lower() not in ('none', 'null'):
-                status_label = minute
+                if minute_upper == 'HT':
+                    status_label = 'İY'
+                else:
+                    status_label = minute
             else:
                 status_label = "Canlı"
         elif status == 4:
