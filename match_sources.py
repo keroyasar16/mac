@@ -43,7 +43,11 @@ def daily_matches(payload, sport, day):
                 return f"https://secure.cache.images.core.optasports.com/basketball/teams/30x30/uuid_{team['id']}.png"
             return f"https://file.mackolikfeeds.com/teams/{team['id']}"
         country, league = (competition.get('country') or {}).get('name', ''), competition.get('name', '')
-        label = event.get('statusBoxContent') or ('Canlı' if live else 'MS' if finished else 'Ertelendi' if postponed else 'Oynanacak')
+        # Canlı maçlarda substate dakika bilgisini içerir (ör: "45", "HT", "90+3")
+        if live and substate and substate not in ('postponed', 'cancelled'):
+            label = f"{substate}'" if substate.isdigit() else substate
+        else:
+            label = event.get('statusBoxContent') or ('Canlı' if live else 'MS' if finished else 'Ertelendi' if postponed else 'Oynanacak')
         matches.append({'match_id': match_id, 'home': home['name'], 'away': away['name'],
                         'home_logo': crest(home), 'away_logo': crest(away), 'home_id': None, 'away_id': None,
                         'iddaa_event_id': str(event.get('iddaaCode') or ''),
