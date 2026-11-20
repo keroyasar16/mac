@@ -3,6 +3,8 @@
 Uygulama aynı Flask uygulamasını hem Windows masaüstü penceresinde hem de web
 sunucusu olarak çalıştırır.
 
+Maç verisi **football-data.org** API'sinden alınır (eski versiyon Mackolik kullanıyordu).
+
 ## Windows masaüstü
 
 Python ortamında masaüstü ve paketleme bağımlılıklarını kur:
@@ -49,6 +51,22 @@ yükle, `requirements.txt` bağımlılıklarını kur ve başlangıç komutu ola
 uygulama bu portu ve `0.0.0.0` adresini otomatik kullanır. Gerektiğinde
 `APP_HOST` ve `PORT` değişkenleriyle bu ayarlar değiştirilebilir. `Procfile`,
 Procfile destekleyen platformlar için başlangıç komutunu tanımlar.
+
+### Çevre değişkenleri
+
+Uygulama aşağıdaki çevre değişkenlerini kullanır:
+
+| Değişken | Açıklama |
+|----------|----------|
+| `FOOTBALL_DATA_API_KEY` | **Zorunlu** - football-data.org API anahtarı (https://www.football-data.org/client/register adresinden alınabilir) |
+| `LEGAL_OPERATOR` | Yasal bilgi sayfası için işletme adı |
+| `LEGAL_EMAIL` | Yasal bilgi sayfası için iletişim e-postası |
+| `LEGAL_ADDRESS` | Yasal bilgi sayfası için adres |
+| `LEGAL_RETENTION` | Veri saklama süresi bilgisi |
+| `LEGAL_PROCESSORS` | Veri işleyenler listesi |
+| `LEGAL_TRANSFERS` | Uluslararası veri transferi bilgisi |
+
+`.env.example` dosyası örnek yapılandırmayı içerir.
 
 ### Render veya Railway ile mac.vcchats.com
 
