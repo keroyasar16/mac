@@ -33,7 +33,8 @@ def daily_matches(payload, sport, day):
         if any(c in slug for c in '/?#'):
             continue
         live, finished = event.get('state') == 'live', event.get('state') == 'post'
-        substate = event.get('substate', '')
+        substate_raw = event.get('substate')
+        substate = substate_raw if isinstance(substate_raw, str) else ''
         postponed = substate in ('postponed', 'cancelled')
         state = 'live' if live else 'finished' if finished else 'postponed' if postponed else 'upcoming'
         score = event.get('score') or {}
@@ -44,7 +45,7 @@ def daily_matches(payload, sport, day):
             return f"https://file.mackolikfeeds.com/teams/{team['id']}"
         country, league = (competition.get('country') or {}).get('name', ''), competition.get('name', '')
         # Canlı maçlarda substate dakika bilgisini içerir (ör: "45", "HT", "90+3")
-        if live and substate and substate not in ('postponed', 'cancelled'):
+        if live and substate and substate not in ('postponed', 'cancelled', 'null', 'none'):
             label = f"{substate}'" if substate.isdigit() else substate
         else:
             label = event.get('statusBoxContent') or ('Canlı' if live else 'MS' if finished else 'Ertelendi' if postponed else 'Oynanacak')
