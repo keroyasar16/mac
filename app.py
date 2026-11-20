@@ -612,13 +612,15 @@ def _mackolik_livedata(day):
         minute_raw = item[6]
         minute = str(minute_raw).strip() if minute_raw is not None else ""
         minute_upper = minute.upper()
-        if status == 2 or minute_upper == "IY" or minute_upper == "HT":
+        # HT, IY, HALFTIME, H.T. gibi tüm devre arası varyasyonları
+        is_half_time = minute_upper in ("IY", "HT", "HALFTIME", "HALF_TIME", "HALF-TIME", "H.T.")
+        if status == 2 or minute_upper == "IY" or is_half_time:
             status_label = "Devre Arası"
         elif status in (1, 3):
             if minute.isdigit():
                 status_label = f"{minute}'"
             elif minute and minute.lower() not in ('none', 'null'):
-                if minute_upper == 'HT':
+                if is_half_time:
                     status_label = 'İY'
                 else:
                     status_label = minute
@@ -797,8 +799,12 @@ def sofascore_event_state(event, sport="football"):
             minute = int((time.time() - period_start) // 60 + initial // 60) + 1
             return "live", f"{max(minute, 1)}'", True, False
         desc = (status.get("description") or "").lower()
-        desc_map = {"halftime": "Devre Arası", "fulltime": "Maç sonu"}
-        return "live", desc_map.get(desc, status.get("description") or "Canlı"), True, False
+        # halfTime, half_time, half-time, HALFTIME, HalfTime, HT gibi tüm varyasyonlar
+        if any(k in desc for k in ("half", "ht", "arasi", "ara", "devre")):
+            return "live", "Devre Arası", True, False
+        if any(k in desc for k in ("full", "ft", "maç son", "bitiş", "bitti")):
+            return "live", "Maç sonu", True, False
+        return "live", status.get("description") or "Canlı", True, False
     return "upcoming", "Oynanacak", False, False
 
 

@@ -46,9 +46,10 @@ def daily_matches(payload, sport, day):
         country, league = (competition.get('country') or {}).get('name', ''), competition.get('name', '')
         # Canlı maçlarda substate dakika bilgisini içerir (ör: "45", "HT", "90+3")
         if live and substate and substate not in ('postponed', 'cancelled', 'null', 'none'):
+            substate_upper = substate.upper()
             if substate.isdigit():
                 label = f"{substate}'"
-            elif substate.upper() == 'HT':
+            elif substate_upper in ('HT', 'IY', 'H.T.', 'HALFTIME', 'HALF_TIME', 'HALF-TIME'):
                 label = 'İY'
             else:
                 label = substate
