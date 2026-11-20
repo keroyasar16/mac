@@ -796,7 +796,9 @@ def sofascore_event_state(event, sport="football"):
         if isinstance(period_start, (int, float)):
             minute = int((time.time() - period_start) // 60 + initial // 60) + 1
             return "live", f"{max(minute, 1)}'", True, False
-        return "live", status.get("description") or "Canlı", True, False
+        desc = (status.get("description") or "").lower()
+        desc_map = {"halftime": "Devre Arası", "fulltime": "Maç sonu"}
+        return "live", desc_map.get(desc, status.get("description") or "Canlı"), True, False
     return "upcoming", "Oynanacak", False, False
 
 
@@ -3090,9 +3092,10 @@ def normalize_sofascore_incidents(payload):
                 "detail": f"Çıkan: {(item.get('playerOut') or {}).get('name', '')}",
             })
         elif kind == "period":
+            period_map = {"HT": "Devre arası", "FT": "Maç sonu", "halfTime": "Devre arası", "fullTime": "Maç sonu"}
             incidents.append({
                 "type": "period", "minute": "", "team": "",
-                "player": {"HT": "Devre arası", "FT": "Maç sonu"}.get(item.get("text"), item.get("text") or ""),
+                "player": period_map.get(item.get("text"), item.get("text") or ""),
                 "detail": f"{item.get('homeScore')} - {item.get('awayScore')}" if item.get("homeScore") is not None else "",
             })
     incidents.reverse()  # Sofascore en yeniyi başa koyar
