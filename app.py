@@ -261,9 +261,6 @@ def ttl_cache(ttl, stale_ttl=6 * 3600):
     return decorator
 
 
-from football_data import fetch_daily_matches_football_data, fetch_team_matches_football_data, fetch_team_season_football_data
-
-
 def mackolik_team_logo(team_id):
     if not isinstance(team_id, int) or team_id <= 0:
         return ""
@@ -932,24 +929,23 @@ def fetch_mackolik_modern_matches(sport, day):
 
 
 def fetch_daily_matches(sport="football"):
-    """Futbol: football-data.org API, hata verirse Sofascore. Basketbol: Sofascore, hata verirse iddaa.com bülteni."""
-    if sport == "football":
-        try:
-            day = today_tr()
-            matches = fetch_daily_matches_football_data(day)
-            # Also fetch previous day for live carry-over matches
+    """Futbol: önce Mackolik, hata verirse Sofascore. Basketbol: Sofascore, hata verirse iddaa.com bülteni."""
+    try:
+        day = today_tr()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            current = executor.submit(fetch_mackolik_modern_matches, sport, day)
+            previous = executor.submit(fetch_mackolik_modern_matches, sport, day - timedelta(days=1))
+            matches = list(current.result())
             try:
-                prev_matches = fetch_daily_matches_football_data(day - timedelta(days=1))
-                carry = [m for m in prev_matches if m['is_live']]
-                seen = {m['match_id'] for m in matches}
-                matches.extend(m for m in carry if m['match_id'] not in seen)
+                carry = [m for m in previous.result() if m['is_live']]
             except (requests.RequestException, ValueError):
-                pass
-            remember_team_logos("football", matches)
-            return matches
-        except (requests.RequestException, ValueError) as fd_error:
-            app.logger.warning("football-data.org maç listesi alınamadı, Sofascore deneniyor: %s", fd_error)
-
+                carry = []
+        seen = {m['match_id'] for m in matches}
+        matches.extend(m for m in carry if m['match_id'] not in seen)
+        remember_team_logos(sport, matches)
+        return matches
+    except (requests.RequestException, ValueError):
+        app.logger.warning('Maçkolik güncel liste alınamadı; yedek kaynak deneniyor (%s).', sport)
     if sport == "basketball":
         try:
             matches = fetch_sofascore_daily_matches("basketball")
@@ -963,12 +959,15 @@ def fetch_daily_matches(sport="football"):
         remember_team_logos("basketball", matches)
         return matches
 
-    # Fallback for football if football-data.org failed
     try:
-        matches = fetch_sofascore_daily_matches("football")
-    except (requests.RequestException, ValueError) as sofascore_error:
-        app.logger.warning("Sofascore maç listesi de alınamadı: %s", sofascore_error)
-        raise
+        matches = fetch_mackolik_live_and_upcoming_matches()
+    except (requests.RequestException, ValueError) as mackolik_error:
+        app.logger.warning("Mackolik maç listesi alınamadı, Sofascore deneniyor: %s", mackolik_error)
+        try:
+            matches = fetch_sofascore_daily_matches("football")
+        except (requests.RequestException, ValueError) as sofascore_error:
+            app.logger.warning("Sofascore maç listesi de alınamadı: %s", sofascore_error)
+            raise mackolik_error
     remember_team_logos("football", matches)
     return matches
 
@@ -2116,30 +2115,7 @@ def recommend_iddaa_bet(
 
 
 def fetch_team_history(slug, requested_name, team_id=None):
-    """Sıra: football-data.org (team_id ile) → Mackolik arama → Mackolik canlı skor geçmişi → Sofascore."""
-    # First try football-data.org if we have a numeric team_id
-    if team_id is not None and isinstance(team_id, int):
-        try:
-            matches = fetch_team_matches_football_data(team_id)
-            # Convert to the expected history format: {date: [matches]}
-            history = {}
-            for match in matches:
-                match_date = datetime.strptime(match["date"], "%d.%m.%Y").date()
-                history.setdefault(match_date, []).append({
-                    "match_id": match["match_id"],
-                    "date": match_date,
-                    "url": "",
-                    "statistics_url": "",
-                    "home": match["home"],
-                    "away": match["away"],
-                    "score": match["score"],
-                    "played": match["is_finished"],
-                })
-            if history:
-                return history
-        except (requests.RequestException, ValueError) as fd_error:
-            app.logger.warning("football-data.org takım geçmişi alınamadı (%s): %s", requested_name, fd_error)
-
+    """Sıra: Mackolik arama → Mackolik canlı skor geçmişi → Sofascore."""
     try:
         return fetch_mackolik_team_matches(slug, requested_name)
     except (requests.RequestException, ValueError) as mackolik_error:
@@ -2711,7 +2687,7 @@ def render_team_page(team_input):
         app.logger.exception("Takım sayfası için fikstür alınamadı.")
         return render_template(
             "team.html",
-            **{**base_context, "error": "football-data.org ve Sofascore’a şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."},
+            **{**base_context, "error": "Mackolik ve Sofascore’a şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin."},
         ), 502
 
     groups, over_count, under_count = build_team_fixture_groups(team_name, matches)
@@ -2904,7 +2880,7 @@ def featured_matches(matches, limit=14):
 
 
 def render_matches_page(sport):
-    source_name = "football-data.org" if sport == "football" else "Sofascore"
+    source_name = "Mackolik" if sport == "football" else "Sofascore"
     live_error = None
     selected_day = selected_match_day()
     try:
@@ -3443,12 +3419,7 @@ def match_season_api(sport, match_id):
             raise ValueError('Maç bulunamadı.')
         def load(side):
             try:
-                source_id = match[side + '_source_id']
-                if isinstance(source_id, int) and sport == "football":
-                    # Use football-data.org for football matches with numeric team IDs
-                    return fetch_team_season_football_data(source_id)
-                else:
-                    return fetch_team_season(sport, source_id, match[side])
+                return fetch_team_season(sport, match[side + '_source_id'], match[side])
             except (requests.RequestException, ValueError, KeyError):
                 return {'team': match[side], 'results': [], 'summary': {}, 'unavailable': True}
         def head_to_head():
@@ -3516,7 +3487,7 @@ def index():
             matches=[],
             upcoming_match=None,
             stats={"wins": 0, "draws": 0, "losses": 0},
-            error="football-data.org ve Sofascore’a şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin.",
+            error="Mackolik ve Sofascore’a şu anda erişilemiyor. Lütfen daha sonra tekrar deneyin.",
             comparison_home_input=comparison_home_input,
             comparison_away_input=comparison_away_input,
             prediction=None,
