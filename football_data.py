@@ -1,11 +1,53 @@
 """football-data.org API v4 integration for match data."""
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
+from functools import wraps
 from threading import Lock
 from typing import Any
 
 import requests
+
+# Simple TTL cache decorator for football_data module (must be defined before use)
+_TTL_CACHE_FD = {}
+_TTL_LOCK_FD = None
+
+
+def _get_lock_fd():
+    global _TTL_LOCK_FD
+    if _TTL_LOCK_FD is None:
+        _TTL_LOCK_FD = Lock()
+    return _TTL_LOCK_FD
+
+
+def ttl_cache(ttl: int, stale_ttl: int = 0):
+    """Simple TTL cache decorator."""
+
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            key = (func.__name__, args, tuple(sorted(kwargs.items())))
+            now = time.time()
+            lock = _get_lock_fd()
+            with lock:
+                cached = _TTL_CACHE_FD.get(key)
+            if cached and now - cached[0] < ttl:
+                return cached[1]
+            try:
+                value = func(*args, **kwargs)
+            except (requests.RequestException, ValueError):
+                if cached and stale_ttl and now - cached[0] < stale_ttl:
+                    return cached[1]
+                raise
+            with lock:
+                _TTL_CACHE_FD[key] = (time.time(), value)
+            return value
+
+        return wrapper
+
+    return decorator
+
 
 TR_TZ = timezone(timedelta(hours=3), "TRT")  # Türkiye sabit UTC+3
 
@@ -267,49 +309,6 @@ def fetch_competition_matches_football_data(
         if app_match:
             converted.append(app_match)
     return converted
-
-
-# Simple TTL cache decorator for football_data module
-_TTL_CACHE_FD = {}
-_TTL_LOCK_FD = None
-
-
-def _get_lock_fd():
-    global _TTL_LOCK_FD
-    if _TTL_LOCK_FD is None:
-        from threading import Lock
-        _TTL_LOCK_FD = Lock()
-    return _TTL_LOCK_FD
-
-
-def ttl_cache(ttl: int, stale_ttl: int = 0):
-    """Simple TTL cache decorator."""
-    import time
-    from functools import wraps
-
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            key = (func.__name__, args, tuple(sorted(kwargs.items())))
-            now = time.time()
-            lock = _get_lock_fd()
-            with lock:
-                cached = _TTL_CACHE_FD.get(key)
-            if cached and now - cached[0] < ttl:
-                return cached[1]
-            try:
-                value = func(*args, **kwargs)
-            except (requests.RequestException, ValueError):
-                if cached and stale_ttl and now - cached[0] < stale_ttl:
-                    return cached[1]
-                raise
-            with lock:
-                _TTL_CACHE_FD[key] = (time.time(), value)
-            return value
-
-        return wrapper
-
-    return decorator
 
 
 @ttl_cache(3600, stale_ttl=24 * 3600)  # Cache for 1 hour
