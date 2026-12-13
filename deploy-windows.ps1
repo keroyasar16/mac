@@ -310,7 +310,7 @@ function Create-IISSite {
     } catch {
         # AppPool doesn't exist, continue
     }
-    New-WebAppPool -Name $poolName -ManagedPipelineMode Integrated -ManagedRuntimeVersion ""
+    New-WebAppPool -Name $poolName -PipelineMode Integrated -ManagedRuntimeVersion ""
     # Use ApplicationPoolIdentity (built-in, no password needed, more secure)
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.identityType" -Value "ApplicationPoolIdentity"
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "startMode" -Value "AlwaysRunning"
