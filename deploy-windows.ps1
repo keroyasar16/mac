@@ -79,19 +79,35 @@ function Install-IIS {
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-ManagementConsole -All
     Enable-WindowsOptionalFeature -Online -FeatureName NetFx4Extended-ASPNET45 -All
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-ApplicationInit -All
-    Enable-WindowsOptionalFeature -Online -FeatureName IIS-UrlRewrite -All
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-WebSockets -All
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-HttpCompressionDynamic -All
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-HttpCompressionStatic -All
 
-    # Install URL Rewrite Module if not present
+    # Install URL Rewrite Module (NOT a Windows feature - separate MSI)
     if (-not (Test-Path "C:\Program Files\IIS\UrlRewrite")) {
-        Write-Log "Installing URL Rewrite Module..."
+        Write-Log "Installing URL Rewrite Module via MSI..."
         $urlRewriteUrl = "https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-AE2A-5859ED1D4592/rewrite_amd64_en-US.msi"
         $installerPath = "$env:TEMP\rewrite.msi"
-        Invoke-WebRequest -Uri $urlRewriteUrl -OutFile $installerPath
-        Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait
-        Remove-Item $installerPath -Force
+        try {
+            Invoke-WebRequest -Uri $urlRewriteUrl -OutFile $installerPath -ErrorAction Stop
+            Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait
+            Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
+            Write-Log "URL Rewrite Module installed successfully."
+        } catch {
+            Write-Log "URL Rewrite MSI download failed, trying alternative URL..." "WARN"
+            # Alternative URL
+            $altUrl = "https://www.iis.net/media/download/rewrite/rewrite_amd64_en-US.msi"
+            try {
+                Invoke-WebRequest -Uri $altUrl -OutFile $installerPath -ErrorAction Stop
+                Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait
+                Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
+                Write-Log "URL Rewrite Module installed from alternative URL."
+            } catch {
+                Write-Log "Failed to install URL Rewrite Module. Please install manually from https://www.iis.net/downloads/microsoft/url-rewrite" "ERROR"
+            }
+        }
+    } else {
+        Write-Log "URL Rewrite Module already installed."
     }
 }
 
