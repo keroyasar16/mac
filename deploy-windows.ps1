@@ -19,6 +19,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Import IIS PowerShell module early
+Import-Module WebAdministration -ErrorAction SilentlyContinue
+
 function Write-Log {
     param([string]$Message, [string]$Level = "INFO")
     $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
@@ -241,6 +244,9 @@ function Create-WebConfig {
 function Create-IISSite {
     Write-Log "Creating IIS site..."
 
+    # Import IIS PowerShell module
+    Import-Module WebAdministration -ErrorAction Stop
+
     # Stop default site
     Stop-WebSite -Name "Default Web Site" -ErrorAction SilentlyContinue
 
@@ -250,11 +256,14 @@ function Create-IISSite {
         Remove-IISAppPool -Name $poolName -Confirm:$false
     }
     New-IISAppPool -Name $poolName -ManagedPipelineMode Integrated -ManagedRuntimeVersion ""
-    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.identityType" -Value "SpecificUser"
-    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.userName" -Value $env:USERNAME
-    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.password" -Value (Read-Host -AsSecureString "Enter your Windows password for AppPool identity")
+    # Use ApplicationPoolIdentity (built-in, no password needed, more secure)
+    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.identityType" -Value "ApplicationPoolIdentity"
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "startMode" -Value "AlwaysRunning"
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.idleTimeout" -Value "00:00:00"
+    # Increase limits for Flask app
+    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.maxProcesses" -Value 1
+    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "cpu.limit" -Value 0
+    Set-ItemProperty "IIS:\AppPools\$poolName" -Name "cpu.action" -Value "NoAction"
 
     # Create site
     $siteName = "Goalcheck"
