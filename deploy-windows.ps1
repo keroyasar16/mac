@@ -106,7 +106,7 @@ function Install-IIS {
                 break
             } catch {
                 $errMsg = $_.Exception.Message
-                Write-Log "Failed to download from $urlRewriteUrl: $errMsg" "WARN"
+                Write-Log "Failed to download from ${urlRewriteUrl}: $errMsg" "WARN"
             }
         }
         if (-not $installed) {
