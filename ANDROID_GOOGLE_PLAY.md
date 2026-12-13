@@ -38,6 +38,14 @@ gradle wrapper --gradle-version 8.13 --distribution-type bin
 
 Alan adı sonunda `/` bulunmalı; URL yalnız HTTPS origin olmalıdır. Örnek alan adıyla release engellenir. Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
+**Projeye eklenen geliştirmeler:**
+- `network_security_config.xml`: TLS zorlaması ve cleartext trafiği engelleme
+- Uyarlanabilir (adaptive) launcher ikonu: `mipmap-anydpi-v26/ic_launcher.xml`
+- WebChromeClient ile ilerleme çubuğu ve dosya/konum izinleri reddi
+- WebView önbellek ve User-Agent ayarları
+- ProGuard kuralları (`proguard-rules.pro`)
+- `launchMode="singleTop"` ile tekrar açılma davranışı
+
 ## 3. İmzalı AAB
 
 Android Studio veya JDK keytool ile size ait yükleme anahtarı oluşturun. Anahtarı, şifreleri ve kurtarma yedeğini güvenli tutun; Git'e koymayın. Ayrı bir yükleme anahtarı ve Play App Signing kullanın. PowerShell oturumunda gerçek değerlerle:

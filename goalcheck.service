@@ -1,0 +1,41 @@
+[Unit]
+Description=Goalcheck Flask Application
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=goalcheck
+Group=goalcheck
+WorkingDirectory=/opt/goalcheck
+Environment="PATH=/opt/goalcheck/venv/bin"
+Environment="APP_HOST=0.0.0.0"
+Environment="PORT=8000"
+Environment="PYTHONUNBUFFERED=1"
+EnvironmentFile=/opt/goalcheck/.env
+ExecStart=/opt/goalcheck/venv/bin/python run_web.py
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=goalcheck
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/goalcheck/logs /opt/goalcheck/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+MemoryLimit=512M
+CPUQuota=200%
+
+[Install]
+WantedBy=multi-user.target
