@@ -89,29 +89,35 @@ function Install-IIS {
     # Install URL Rewrite Module (NOT a Windows feature - separate MSI)
     if (-not (Test-Path "C:\Program Files\IIS\UrlRewrite")) {
         Write-Log "Installing URL Rewrite Module via MSI..."
-        $urlRewriteUrl = "https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-AE2A-5859ED1D4592/rewrite_amd64_en-US.msi"
-        $installerPath = "$env:TEMP\rewrite.msi"
-        try {
-            Invoke-WebRequest -Uri $urlRewriteUrl -OutFile $installerPath -ErrorAction Stop
-            Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait
-            Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
-            Write-Log "URL Rewrite Module installed successfully."
-        } catch {
-            Write-Log "URL Rewrite MSI download failed, trying alternative URL..." "WARN"
-            # Alternative URL
-            $altUrl = "https://www.iis.net/media/download/rewrite/rewrite_amd64_en-US.msi"
+        $urls = @(
+            "https://www.iis.net/media/download/rewrite/rewrite_amd64_en-US.msi",
+            "https://download.microsoft.com/download/C/9/E/C9E8180D-4E51-40A6-9BF8-78A92FE3FCC3/rewrite_amd64_en-US.msi",
+            "https://go.microsoft.com/fwlink/?LinkId=118905"
+        )
+        $installed = $false
+        foreach ($urlRewriteUrl in $urls) {
             try {
-                Invoke-WebRequest -Uri $altUrl -OutFile $installerPath -ErrorAction Stop
-                Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait
+                $installerPath = "$env:TEMP\rewrite.msi"
+                Invoke-WebRequest -Uri $urlRewriteUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+                Start-Process msiexec.exe -ArgumentList "/i", $installerPath, "/quiet", "/norestart" -Wait -ErrorAction Stop
                 Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
-                Write-Log "URL Rewrite Module installed from alternative URL."
+                $installed = $true
+                Write-Log "URL Rewrite Module installed successfully from $urlRewriteUrl"
+                break
             } catch {
-                Write-Log "Failed to install URL Rewrite Module. Please install manually from https://www.iis.net/downloads/microsoft/url-rewrite" "ERROR"
+                Write-Log "Failed to download from $urlRewriteUrl: $($_.Exception.Message)" "WARN"
             }
+        }
+        if (-not $installed) {
+            Write-Log "All URL Rewrite MSI downloads failed. Please install manually from https://www.iis.net/downloads/microsoft/url-rewrite" "ERROR"
         }
     } else {
         Write-Log "URL Rewrite Module already installed."
     }
+
+    # Install IIS Management Tools (for WebAdministration module)
+    Write-Log "Installing IIS Management Tools..."
+    Install-WindowsFeature -Name Web-Mgmt-Tools, Web-Scripting-Tools, Web-Mgmt-Console -ErrorAction SilentlyContinue
 }
 
 function Setup-Application {
@@ -166,19 +172,36 @@ function Create-WebConfig {
   <system.webServer>
     <rewrite>
       <rules>
-        <!-- Health check - no rewrite, direct to backend -->
         <rule name="HealthCheck" stopProcessing="true">
           <match url="^healthz$" />
           <action type="Rewrite" url="http://localhost:8000/healthz" />
+          <serverVariables>
+            <set name="HTTP_X_FORWARDED_PROTO" value="{CACHE_URL_SCHEME}" />
+            <set name="HTTP_X_FORWARDED_FOR" value="{REMOTE_ADDR}" />
+            <set name="HTTP_X_ORIGINAL_HOST" value="{HTTP_HOST}" />
+          </serverVariables>
         </rule>
-
-        <!-- Static files - serve directly -->
         <rule name="StaticFiles" stopProcessing="true">
           <match url="^static/(.*)" />
-          <action type="Rewrite" url="{R:0}" />
+          <conditions>
+            <add input="{REQUEST_FILENAME}" matchType="IsFile" />
+          </conditions>
+          <action type="None" />
         </rule>
-
-        <!-- All other requests - proxy to Flask -->
+        <rule name="Favicon" stopProcessing="true">
+          <match url="^favicon\.ico$" />
+          <conditions>
+            <add input="{REQUEST_FILENAME}" matchType="IsFile" />
+          </conditions>
+          <action type="None" />
+        </rule>
+        <rule name="BrandAssets" stopProcessing="true">
+          <match url="^brand/(.*)" />
+          <conditions>
+            <add input="{REQUEST_FILENAME}" matchType="IsFile" />
+          </conditions>
+          <action type="None" />
+        </rule>
         <rule name="ProxyToFlask" stopProcessing="true">
           <match url="(.*)" />
           <action type="Rewrite" url="http://localhost:8000/{R:1}" />
@@ -186,13 +209,18 @@ function Create-WebConfig {
             <set name="HTTP_X_ORIGINAL_HOST" value="{HTTP_HOST}" />
             <set name="HTTP_X_FORWARDED_PROTO" value="https" />
             <set name="HTTP_X_FORWARDED_FOR" value="{REMOTE_ADDR}" />
+            <set name="HTTP_X_REAL_IP" value="{REMOTE_ADDR}" />
           </serverVariables>
         </rule>
       </rules>
       <outboundRules>
-        <rule name="RestoreHostHeader" preCondition="IsHtml">
+        <rule name="FixAbsoluteLinks" preCondition="IsHtml">
           <match filterByTags="A, Area, Base, Form, Frame, Head, IFrame, Img, Input, Link, Script" pattern="^http://localhost:8000/(.*)" />
           <action type="Rewrite" value="https://{HTTP_X_ORIGINAL_HOST}/{R:1}" />
+        </rule>
+        <rule name="FixRootLinks" preCondition="IsHtml">
+          <match filterByTags="A, Area, Base, Form, Frame, Head, IFrame, Img, Input, Link, Script" pattern="^http://localhost:8000$" />
+          <action type="Rewrite" value="https://{HTTP_X_ORIGINAL_HOST}/" />
         </rule>
         <preConditions>
           <preCondition name="IsHtml">
@@ -201,9 +229,24 @@ function Create-WebConfig {
         </preConditions>
       </outboundRules>
     </rewrite>
+    <httpProtocol>
+      <customHeaders>
+        <add name="X-Frame-Options" value="SAMEORIGIN" />
+        <add name="X-Content-Type-Options" value="nosniff" />
+        <add name="X-XSS-Protection" value="1; mode=block" />
+        <add name="Referrer-Policy" value="strict-origin-when-cross-origin" />
+        <add name="Permissions-Policy" value="geolocation=(), microphone=(), camera=()" />
+      </customHeaders>
+    </httpProtocol>
     <security>
       <requestFiltering>
         <requestLimits maxAllowedContentLength="10485760" />
+        <hiddenSegments>
+          <add segment="venv" />
+          <add segment=".git" />
+          <add segment="__pycache__" />
+          <add segment=".env" />
+        </hiddenSegments>
       </requestFiltering>
     </security>
     <httpCompression directory="%SystemDrive%\inetpub\temp\IIS Temporary Compressed Files">
@@ -234,8 +277,16 @@ function Create-WebConfig {
     <urlCompression doStaticCompression="true" doDynamicCompression="true" />
     <staticContent>
       <clientCache cacheControlMode="UseMaxAge" cacheControlMaxAge="365.00:00:00" />
+      <mimeMap fileExtension=".woff2" mimeType="font/woff2" />
+      <mimeMap fileExtension=".woff" mimeType="font/woff" />
     </staticContent>
+    <directoryBrowse enabled="false" />
   </system.webServer>
+  <appSettings>
+    <add key="PYTHONPATH" value="C:\goalcheck" />
+    <add key="APP_HOST" value="0.0.0.0" />
+    <add key="PORT" value="8000" />
+  </appSettings>
 </configuration>
 "@
     $webConfig | Out-File -FilePath "$InstallPath\web.config" -Encoding UTF8
@@ -252,10 +303,13 @@ function Create-IISSite {
 
     # Create application pool
     $poolName = "GoalcheckAppPool"
-    if (Get-IISAppPool -Name $poolName -ErrorAction SilentlyContinue) {
-        Remove-IISAppPool -Name $poolName -Confirm:$false
+    try {
+        Get-WebAppPoolState -Name $poolName -ErrorAction Stop
+        Remove-WebAppPool -Name $poolName -Confirm:$false -ErrorAction Stop
+    } catch {
+        # AppPool doesn't exist, continue
     }
-    New-IISAppPool -Name $poolName -ManagedPipelineMode Integrated -ManagedRuntimeVersion ""
+    New-WebAppPool -Name $poolName -ManagedPipelineMode Integrated -ManagedRuntimeVersion ""
     # Use ApplicationPoolIdentity (built-in, no password needed, more secure)
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "processModel.identityType" -Value "ApplicationPoolIdentity"
     Set-ItemProperty "IIS:\AppPools\$poolName" -Name "startMode" -Value "AlwaysRunning"
